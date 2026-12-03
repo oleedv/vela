@@ -87,7 +87,7 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   var bridgeScript = ""
   var inputActive = false
   var suspended = false
-  private var gamePad: StandardInputForwarder? = null
+  private var inputForwarder: StandardInputForwarder? = null
   private var companionServer: CompanionControllerServer? = null
   private var deliveredCommand = ""
   private var launchNonce = ""
@@ -134,13 +134,13 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
     if (loaded == next) return
     closeCompanions()
     if (interactiveUrl.isNotEmpty()) {
-      val game = EmbedFrameRule.of(interactiveUrl)
-      if (game == null || !Regex("/vela/v0/launch/[A-Za-z0-9._~-]+/player/$").containsMatchIn(game.path)) {
+      val launchDocument = EmbedFrameRule.of(interactiveUrl)
+      if (launchDocument == null || !Regex("/vela/v0/launch/[A-Za-z0-9._~-]+/player/$").containsMatchIn(launchDocument.path)) {
         fail("invalid")
         return
       }
       loaded = next
-      player = game
+      player = launchDocument
       deliveredCommand = ""
       launchNonce = ""
       failed = false
@@ -226,12 +226,12 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
 
   fun updateInput() {
     if (suspended) closeCompanions()
-    gamePad?.active = inputActive && !suspended
+    inputForwarder?.active = inputActive && !suspended
   }
 
   private fun connectGamePad() {
-    if (isAttachedToWindow && interactiveUrl.isNotEmpty() && gamePad == null) {
-      gamePad = appContext.currentActivity?.window?.let { window ->
+    if (isAttachedToWindow && interactiveUrl.isNotEmpty() && inputForwarder == null) {
+      inputForwarder = appContext.currentActivity?.window?.let { window ->
         StandardInputForwarder(window, ::controller) { if (!suspended) onMenuRequest(emptyMap()) }
       }
       updateInput()
@@ -244,8 +244,8 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   }
 
   override fun onDetachedFromWindow() {
-    gamePad?.close()
-    gamePad = null
+    inputForwarder?.close()
+    inputForwarder = null
     closeCompanions()
     super.onDetachedFromWindow()
   }
@@ -253,8 +253,8 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   fun destroy() {
     if (destroyed) return
     destroyed = true
-    gamePad?.close()
-    gamePad = null
+    inputForwarder?.close()
+    inputForwarder = null
     closeCompanions()
     main.removeCallbacksAndMessages(null)
     web?.let { view ->

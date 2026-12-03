@@ -106,16 +106,16 @@ export function VelaEmbedView({ playerUrl, handshake, interactive, command, comp
       emit({ type: 'standardButton', index, down });
     };
     const poll = () => {
-      const pad = Array.from(navigator.getGamepads?.() ?? []).find(candidate => candidate?.mapping === 'standard');
-      if (pad?.index !== previousIndex) reset();
-      previousIndex = pad?.index;
-      const menu = !!pad?.buttons[16]?.pressed;
+      const device = Array.from(navigator.getGamepads?.() ?? []).find(candidate => candidate?.mapping === 'standard');
+      if (device?.index !== previousIndex) reset();
+      previousIndex = device?.index;
+      const menu = !!device?.buttons[16]?.pressed;
       if (menu && !menuDown) handlers.current.onMenuRequest?.();
       menuDown = menu;
-      if (inputActive && pad) {
-        for (let index = 0; index < 16; index++) button(index, !!pad.buttons[index]?.pressed);
+      if (inputActive && device) {
+        for (let index = 0; index < 16; index++) button(index, !!device.buttons[index]?.pressed);
         for (const [index, axis] of axisNames.entries()) {
-          const raw = pad.axes[index] ?? 0;
+          const raw = device.axes[index] ?? 0;
           const value = Math.abs(raw) < 0.18 ? 0 : Math.round(raw * 1000) / 1000;
           if (value === (axes.get(index) ?? 0)) continue;
           if (value) axes.set(index, value); else axes.delete(index);

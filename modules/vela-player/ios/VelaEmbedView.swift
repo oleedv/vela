@@ -84,7 +84,7 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     var bridgeScript = ""
     var inputActive = false
     var suspended = false
-    private var gamePad: StandardInputForwarder?
+    private var inputForwarder: StandardInputForwarder?
     private var phones: CompanionControllers?
     private var openingPhones = false
     private var deliveredCommand = ""
@@ -138,13 +138,13 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         closeCompanions()
         web.configuration.userContentController.removeAllUserScripts()
         if !interactiveUrl.isEmpty {
-            guard let url = URL(string: interactiveUrl), let game = EmbedFrameRule(url),
-                  game.path.range(of: "/vela/v0/launch/[A-Za-z0-9._~-]+/player/$", options: .regularExpression) != nil else {
+            guard let url = URL(string: interactiveUrl), let launchDocument = EmbedFrameRule(url),
+                  launchDocument.path.range(of: "/vela/v0/launch/[A-Za-z0-9._~-]+/player/$", options: .regularExpression) != nil else {
                 fail("invalid")
                 return
             }
             loaded = next
-            player = game
+            player = launchDocument
             deliveredCommand = ""
             launchNonce = ""
             if !bridgeScript.isEmpty {
@@ -257,7 +257,7 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
     func updateInput() {
         if suspended { closeCompanions() }
-        gamePad?.active = inputActive && !suspended
+        inputForwarder?.active = inputActive && !suspended
     }
 
     private func closeCompanions() {
@@ -268,15 +268,15 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
     private func updateGamePad() {
         if window != nil && !interactiveUrl.isEmpty {
-            if gamePad == nil {
-                gamePad = StandardInputForwarder(emit: { [weak self] in self?.controller($0) }, menu: { [weak self] in
+            if inputForwarder == nil {
+                inputForwarder = StandardInputForwarder(emit: { [weak self] in self?.controller($0) }, menu: { [weak self] in
                     if let self, !self.suspended { self.onMenuRequest([:]) }
                 })
             }
             updateInput()
         } else {
-            gamePad?.close()
-            gamePad = nil
+            inputForwarder?.close()
+            inputForwarder = nil
         }
     }
 
