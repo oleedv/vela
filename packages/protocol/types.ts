@@ -271,6 +271,29 @@ export interface CalendarResponse { events: CalendarEvent[] }
 export interface TitleDetail extends PartialAnswer { title: Title; canPlay?: boolean; seasons?: Title[]; episodes?: Title[];
   /** Server-selected next episode; null means none. Omitted by older servers. */ nextUp?: Title | null;
   extras: Extra[]; chapters: Chapter[]; crew?: { id?: ID; name: string; role?: string; artwork?: ArtworkRef }[]; mediaSummary?: MediaSummary; cast: { id?: ID; name: string; role?: string; artwork?: ArtworkRef }[] }
+/** Ether Games launch contract v1. The scoped URLs expire together and never carry Vela credentials. */
+export interface GameLaunch {
+  version: 1;
+  titleId: ID;
+  system: string;
+  core: string;
+  romUrl: string;
+  bios: { name: string; required: boolean; url: string | null }[];
+  saves: {
+    sramUrl: string;
+    statesUrl: string;
+    stateUrlTemplate: string;
+    firstSlot: number;
+    lastSlot: number;
+    maxSramBytes: number;
+    maxStateBytes: number;
+    compatibilityKey: string;
+  };
+  controller: { players: number; buttons: string[]; analog: boolean; touchscreen: boolean };
+  coreOptions: Record<string, string | number | boolean>;
+  runtime: { version: string; threads: false; playerUrl: string; dataUrl: string; loaderUrl: string };
+  expiresAt: Timestamp;
+}
 /** A visible person facet, including metadata already cached by the server. */
 export interface PersonDetail { id: ID; name: string; photo: ArtworkRef | null; roles: string[]; knownFor: string; biography?: string; birthday?: string; deathday?: string; deathDate?: string }
 /** A facet-backed collections tab returns direct collection metadata. */

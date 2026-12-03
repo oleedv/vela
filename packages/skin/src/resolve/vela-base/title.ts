@@ -389,7 +389,7 @@ export const band: Node = {
             {
               type: 'box',
               when: [{ test: 'detail.canPlay' }],
-              press: { action: 'play', arg: '{detail.id}' },
+              press: { action: 'play', arg: '{detail.playTarget}' },
               label: '{detail.playLabel}',
               testId: 'detail-play',
               style: {

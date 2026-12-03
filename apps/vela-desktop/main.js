@@ -3,6 +3,7 @@
 // keeps the window, opens links in the browser and checks Vela's own releases for updates.
 // It is standalone: the page is told so, and connects to any Ether, Jellyfin, Emby or Plex server.
 'use strict';
+const { createGamePhones } = require('./game-phones');
 const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron');
 const { loadNativeHost, attachNativePlayer } = require('./native-player');
 const { attachFullscreen } = require('./fullscreen');
@@ -286,6 +287,41 @@ if (!app.requestSingleInstanceLock()) {
       contents.once('destroyed', () => downloadSubscribers.delete(contents));
       downloadsEngine();
     });
+    const phoneServers = new Map();
+    function closePhones(contents) {
+      const server = phoneServers.get(contents);
+      phoneServers.delete(contents);
+      if (server) void server.then(value => value?.close());
+    }
+    ipcMain.handle('vela:game-phones', async (event, method, slot, hints) => {
+      if (!trusted(event)) return null;
+      const contents = event.sender;
+      if (method === 'close') { closePhones(contents); return null; }
+      if (method !== 'reserve' && method !== 'revoke') return null;
+      let opened = phoneServers.get(contents);
+      if (!opened && method === 'reserve') {
+        const assets = app.isPackaged
+          ? path.join(process.resourcesPath, 'vela-game-pad')
+          : path.resolve(__dirname, '../../modules/vela-player/game/pad');
+        opened = createGamePhones(assets, hints, input => {
+          if (!contents.isDestroyed()) contents.send('vela:game-phones-input', input);
+        }).catch(() => null);
+        phoneServers.set(contents, opened);
+        const close = () => closePhones(contents);
+        contents.once('destroyed', close);
+        contents.once('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+          if (!isInPlace && isMainFrame) close();
+        });
+      }
+      if (!opened) return null;
+      const server = await opened;
+      if (phoneServers.get(contents) !== opened) return null;
+      if (!server) { phoneServers.delete(contents); return null; }
+      if (method === 'revoke') { server.revoke(slot); return true; }
+      return server.reserve(slot);
+    });
+    app.on('before-quit', () => { for (const contents of phoneServers.keys()) closePhones(contents); });
+
     ipcMain.on('vela:native-message', (event, message) => {
       if (!trusted(event) || !nativeAdapter) return;
       const window = BrowserWindow.fromWebContents(event.sender);

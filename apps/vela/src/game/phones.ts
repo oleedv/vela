@@ -1,0 +1,56 @@
+import type { GameLaunch } from '@vela/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+export type PhoneSlot = { joined?: boolean; url?: string };
+
+export function useGamePhones() {
+  const [slots, setSlots] = useState<Record<number, PhoneSlot>>({});
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const clear = useCallback((slot: number) => {
+    clearTimeout(timers.current.get(slot));
+    timers.current.delete(slot);
+    setSlots(previous => ({ ...previous, [slot]: {} }));
+  }, []);
+  const reset = useCallback(() => {
+    for (const timeout of timers.current.values()) clearTimeout(timeout);
+    timers.current.clear();
+    setSlots({});
+  }, []);
+  useEffect(() => () => {
+    for (const timeout of timers.current.values()) clearTimeout(timeout);
+  }, []);
+
+  const message = useCallback((type: string, payload: { slot?: number; url?: string; transport?: string } | undefined, launch: GameLaunch) => {
+    if (type !== 'controllerJoined' && type !== 'controllerLeft' && type !== 'controllerReserved') return false;
+    const slot = payload?.slot;
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 2 || slot > launch.controller.players) return true;
+    clear(slot);
+    if (type === 'controllerJoined') setSlots(previous => ({ ...previous, [slot]: { joined: true } }));
+    if (type === 'controllerReserved') {
+      const url = pairingUrl(payload?.url, payload?.transport, launch.runtime.playerUrl);
+      if (url) {
+        // One QR at a time. Previously paired players keep their slots.
+        setSlots(previous => ({ ...Object.fromEntries(Object.entries(previous).filter(([, value]) => value.joined)), [slot]: { url } }));
+        timers.current.set(slot, setTimeout(() => clear(slot), 120_000));
+      }
+    }
+    return true;
+  }, [clear]);
+
+  return { slots, clear, reset, message };
+}
+
+function pairingUrl(raw: unknown, transport: string | undefined, playerUrl: string): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 256) return;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || url.search || url.hash) return;
+    if (transport === 'lan') {
+      const local = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)/.test(url.hostname)
+        && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(url.hostname);
+      if (url.protocol === 'http:' && local && url.port && /^\/pad\/[A-Za-z\d_-]{22,}\/?$/.test(url.pathname)) return url.href;
+    } else if (url.origin === new URL(playerUrl).origin && /\/vela\/v0\/pad\/[A-Za-z\d._~-]+\/?$/.test(url.pathname)) {
+      return url.href;
+    }
+  } catch { /* ignore an invalid pairing address */ }
+}

@@ -24,6 +24,16 @@ function start(shell) {
     window.dispatchEvent(new Event('vela:fullscreen'));
   });
 
+  contextBridge.exposeInMainWorld('__VELA_GAME_PADS__', {
+    canListen: true,
+    call: (method, slot, hints) => ipcRenderer.invoke('vela:game-phones', method, slot, hints),
+    subscribe: listener => {
+      const receive = (_event, input) => listener(input);
+      ipcRenderer.on('vela:game-phones-input', receive);
+      return () => ipcRenderer.removeListener('vela:game-phones-input', receive);
+    },
+  });
+
   // Put drag on a leaf so Chromium doesn't inherit it into the bar's layout and
   // decorative layers, whose drag rectangles can cover a control's no-drag rectangle.
   // The body strip comes before page controls in layout order so their no-drag regions cut it out.

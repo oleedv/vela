@@ -17,6 +17,8 @@
     <None Remove="test/**" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../../modules/vela-player/game/pad/*" Link="vela-game-pad/%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
   </ItemGroup>
 </Project>

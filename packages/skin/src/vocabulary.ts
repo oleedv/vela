@@ -529,6 +529,10 @@ export const VOCABULARY: Record<string, Accessor> = {
   'detail.hasVersions': (_, e) => yes(e.hasVersions === true),
   'detail.versionLabel': (_, e) => e.versionLabel ?? '',
   'detail.canOpenDiscMenu': detail(d => yes(d.canOpenDiscMenu === true), 'false'),
+  'detail.playTarget': detail(d => {
+    const card = detailPlaybackCard(d);
+    return card ? card.id + (card.videoRole === 'game' ? '|game' : '') : '';
+  }),
   'detail.canPlay': detail(d => yes(!!detailPlaybackCard(d)), 'false'),
   'detail.playLabel': detail(d => {
     const card = detailPlaybackCard(d);

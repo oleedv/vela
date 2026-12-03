@@ -5,6 +5,8 @@ import type * as V from '../wire';
 import { mediaClass } from '../media';
 import { libraryBrowseFacets, libraryCardArtwork } from '../library-presentation';
 import { pluginLevelsOf, type PluginLevels } from '../plugin-levels';
+import { EtherAdapter } from '../adapter/ether';
+import { gamePlayable } from '../game-launch';
 import { VelaError } from '../adapter/errors';
 import { hasTitleManagement } from '../adapter/capabilities';
 import { trailerEmbedAllowed } from '../trailer-embed';
@@ -82,6 +84,16 @@ interface HeldPart<T = unknown> {
 const collectionRowsKey = (id: string, row: string) => `rows\u0000${JSON.stringify(['collection', id, row])}`;
 
 export class Catalogue {
+  async launchGame(id: string, parentOrigin?: string, signal?: AbortSignal): Promise<V.GameLaunch> {
+    const epoch = this.session.epoch;
+    const { adapter } = await this.session.ready();
+    if (!this.platformPlaysGames || !(adapter instanceof EtherAdapter)) throw new Error('Game playback is unavailable');
+    this.session.check(epoch, 'game launch');
+    const launch = await adapter.launchGame(id, parentOrigin, signal);
+    this.session.check(epoch, 'game launch');
+    return launch;
+  }
+
   async titleVersions(id: string): Promise<V.TitleVersions | null> {
     const connection = await this.session.ready();
     const capabilities = await capabilitiesOf(connection.adapter);
@@ -315,6 +327,7 @@ export class Catalogue {
     private readonly refreshHome: () => void = () => {},
     /** This device plays YouTube trailers in the privacy-enhanced embed (VelaPlatform.trailerEmbed). */
     private readonly platformEmbedsTrailers = false,
+    private readonly platformPlaysGames = false,
   ) {
     session.onReset(() => {
       for (const controller of this.viewControllers) controller.abort();
@@ -394,6 +407,9 @@ export class Catalogue {
     );
     if (answer.title.disc && answer.title.disc.menus !== 'none' &&
       hasDiscMenus(connection.adapter, features.discMenus)) model.canOpenDiscMenu = true;
+    if (answer.title.media?.role === 'game') {
+      model.canPlay = gamePlayable(answer.title.media.role, this.platformPlaysGames && connection.adapter instanceof EtherAdapter);
+    }
     this.pending.answered(id, answer);
     return { model, answer };
   }

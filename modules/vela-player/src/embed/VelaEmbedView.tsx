@@ -13,6 +13,10 @@ interface NativeProps {
   page: string;
   pageOrigin: string;
   frameUrl: string;
+  gameUrl?: string;
+  command?: string;
+  controllerHints?: string;
+  remoteOnly?: boolean;
   onEmbedMessage(event: NativeSyntheticEvent<{ data: string }>): void;
   onEmbedFailure(event: NativeSyntheticEvent<{ reason: string }>): void;
   accessibilityLabel?: string;
@@ -23,6 +27,11 @@ interface NativeProps {
 /** Phones and tablets embed; TVs (tvOS has no web view) never do. */
 export function canEmbed(): boolean {
   return !Platform.isTV && (Platform.OS === 'ios' || Platform.OS === 'android');
+}
+
+/** Whether this native device has a WebView for a game. */
+export function canPlayGames(): boolean {
+  return Platform.OS === 'android' || (Platform.OS === 'ios' && !Platform.isTV);
 }
 
 let native: ComponentType<NativeProps> | null = null;
@@ -37,12 +46,16 @@ function frameOf(playerUrl: string): string {
   return `${url.origin}${url.pathname}`;
 }
 
-export function VelaEmbedView({ playerUrl, page, pageOrigin, onMessage, onFailure, accessibilityLabel, testID, style }: VelaEmbedViewProps) {
-  if (!canEmbed()) return <View style={style} testID={testID} />;
+export function VelaEmbedView({ playerUrl, page, pageOrigin, game, command, controllerHints, onMessage, onFailure, accessibilityLabel, testID, style }: VelaEmbedViewProps) {
+  if (!(game ? canPlayGames() : canEmbed())) return <View style={style} testID={testID} />;
   return createElement(nativeView(), {
     page,
     pageOrigin,
     frameUrl: frameOf(playerUrl),
+    gameUrl: game ? playerUrl : undefined,
+    command,
+    controllerHints,
+    remoteOnly: game && Platform.isTV,
     onEmbedMessage: event => onMessage(event.nativeEvent.data),
     onEmbedFailure: event => onFailure(event.nativeEvent.reason),
     accessibilityLabel,

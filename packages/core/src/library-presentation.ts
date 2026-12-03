@@ -74,7 +74,7 @@ export function facetCollectionQuery(id: string, tab: LibraryTab) {
 }
 
 /** The experiences Vela draws. Any other id a server sends is drawn as 'watch'. */
-export const VELA_EXPERIENCES = ['watch', 'listen', 'read', 'gallery', 'live'] as const;
+export const VELA_EXPERIENCES = ['watch', 'listen', 'read', 'gallery', 'live', 'games'] as const;
 export type VelaExperience = typeof VELA_EXPERIENCES[number];
 
 /**

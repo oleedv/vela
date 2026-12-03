@@ -103,7 +103,13 @@ export function useDispatcher({ store, view, live, openPicker, toggleExitConfirm
         return;
       case 'play':
         if (arg) {
-          router.navigate({ pathname: '/watch/[id]', params: playParams(arg) });
+          const params = playParams(arg);
+          const title = store.getState().titles[params.id]?.value;
+          if (title?.title[0]?.videoRole === 'game') {
+            if (title.canPlay) router.navigate({ pathname: '/play/game/[id]', params: { id: params.id } });
+          } else {
+            router.navigate({ pathname: '/watch/[id]', params });
+          }
         }
         return;
       case 'pickHero':

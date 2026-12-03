@@ -102,3 +102,6 @@ export { discReachedEnd, discTerminalReport, discTitleDuration } from './disc/pl
 
 export { CALENDAR_FILTERS, calendarFirstDay, calendarToday, calendarWindow, parseDay, stepCalendar, type CalendarView } from './calendar';
 export { calendarOffered, calendarPage, calendarQueryKey, type CalendarItem } from './store/calendar';
+
+export { gameEmbeddingOrigin } from './game-launch';
+export type { GameLaunch } from './wire';

@@ -31,11 +31,16 @@ def visualizerAssets = tasks.register('copyVisualizerAssets', Sync) {
   from('../ios/VisualizerAssets/viz-native.js')
   into(layout.buildDirectory.dir('generated/visualizerAssets/vela-visualizer'))
 }
-tasks.named('preBuild').configure { dependsOn(visualizerAssets) }
+def gamePadAssets = tasks.register('copyGamePadAssets', Sync) {
+  from('../game/pad')
+  into(layout.buildDirectory.dir('generated/gamePadAssets/vela-game-pad'))
+}
+tasks.named('preBuild').configure { dependsOn(visualizerAssets, gamePadAssets) }
 
 android {
   buildFeatures { prefab true }
   sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/visualizerAssets').get().asFile)
+  sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/gamePadAssets').get().asFile)
   namespace 'app.ether.vela.player'
   defaultConfig {
     versionCode 1

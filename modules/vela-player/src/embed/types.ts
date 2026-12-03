@@ -6,6 +6,12 @@ import type { StyleProp, ViewStyle } from 'react-native';
 export interface VelaEmbedViewProps {
   /** The player URL: the iframe on the web, the one frame the native host page may load. */
   playerUrl: string;
+  /** Games use an opaque web iframe or a dedicated native webview document. */
+  game?: boolean;
+  /** The most recent request, carrying its own unique bridge ID. */
+  command?: string;
+  /** Public controller hints a LAN listener sends to paired phones. */
+  controllerHints?: string;
   /** Posted to the player frame (to its origin) every 250 ms until it first answers (the web). */
   handshake: string;
   /** Native: the host page that frames the player, and the origin it loads under. */

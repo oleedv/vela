@@ -1,2 +1,2 @@
-export { canEmbed, VelaEmbedView } from './VelaEmbedView';
+export { canEmbed, canPlayGames, VelaEmbedView } from './VelaEmbedView';
 export type { VelaEmbedViewProps } from './types';

@@ -20,6 +20,7 @@ internal sealed class MainWindow : Form
     private readonly string windowPath;
     private Playback? playback;
     private Downloads? downloads;
+    private GamePhones? gamePhones;
     private PlaybackSettings playbackSettings = new();
     private string playerId = "";
     private string? mediaOrigin;
@@ -56,6 +57,7 @@ internal sealed class MainWindow : Form
             timer.Dispose();
             playback?.Dispose();
             downloads?.Dispose();
+            gamePhones?.Dispose();
             browser.Dispose();
             mediaHeaders.Clear();
         };
@@ -119,6 +121,7 @@ internal sealed class MainWindow : Form
                 "Object.defineProperty(window, '__VELA_DESKTOP__', { value: Object.freeze({version:1, platform:'windows'}) }); }");
             await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(WindowKeys);
             await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(DownloadsBridge);
+            await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(GamePhonesBridge);
             browser.Source = AppStart;
             timer.Start();
             _ = Updates.CheckAsync(this);
@@ -202,6 +205,11 @@ internal sealed class MainWindow : Form
                 SetFullscreen(TextOf(message, "key") == "F11" && !fullscreen);
                 return;
             }
+            if (kind == "game-phones-call")
+            {
+                CallGamePhones(message);
+                return;
+            }
             if (kind == "downloads-call")
             {
                 CallDownloads(TextOf(message, "requestId"), TextOf(message, "method"),
@@ -268,6 +276,75 @@ internal sealed class MainWindow : Form
                 recoverable = false });
         }
     }
+
+    private void CallGamePhones(JsonElement request)
+    {
+        string? id = TextOf(request, "id");
+        if (id is not { Length: > 0 and <= 24 } || !id.All(char.IsAsciiDigit)) return;
+        string? method = TextOf(request, "method");
+        var slot = request.TryGetProperty("slot", out var place) && place.ValueKind == JsonValueKind.Number &&
+            place.TryGetInt32(out int parsed) ? parsed : -1;
+        object? result = null;
+        try
+        {
+            switch (method)
+            {
+                case "reserve" when slot is >= 2 and <= 4 && request.TryGetProperty("hints", out var hints):
+                    gamePhones ??= GamePhones.Open(hints, payload =>
+                    {
+                        if (IsDisposed || Disposing || !IsHandleCreated) return;
+                        BeginInvoke(() => { if (!IsDisposed) Post(new { kind = "game-phones-input", payload }); });
+                    });
+                    result = gamePhones?.Reserve(slot);
+                    break;
+                case "revoke" when gamePhones is not null && slot is >= 2 and <= 4:
+                    gamePhones.Revoke(slot);
+                    result = true;
+                    break;
+                case "close":
+                    gamePhones?.Dispose();
+                    gamePhones = null;
+                    break;
+            }
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.Net.Sockets.SocketException) { }
+        Post(new { kind = "game-phones-reply", id, result });
+    }
+
+    private const string GamePhonesBridge = """
+        if (window === window.top && location.origin === 'http://vela.localhost' && window.chrome?.webview) {
+          const webview = window.chrome.webview;
+          const pending = new Map();
+          const listeners = new Set();
+          let sequence = 0;
+          webview.addEventListener('message', ({data}) => {
+            if (data?.kind === 'game-phones-reply') {
+              const resolve = pending.get(data.id);
+              pending.delete(data.id);
+              resolve?.(data.result);
+            } else if (data?.kind === 'game-phones-input') {
+              for (const listener of listeners) listener(data.payload);
+            }
+          });
+          window.__VELA_GAME_PADS__ = {
+            canListen: true,
+            call(method, slot, hints) {
+              const id = String(++sequence);
+              return new Promise(resolve => {
+                pending.set(id, resolve);
+                webview.postMessage({kind: 'game-phones-call', id, method, slot, hints});
+                setTimeout(() => {
+                  if (pending.delete(id)) resolve(null);
+                }, 4000);
+              });
+            },
+            subscribe(listener) {
+              listeners.add(listener);
+              return () => { listeners.delete(listener); };
+            }
+          };
+        }
+        """;
 
     /// <summary>A bridge call from the trusted page (Receive checked the source): a known method with a
     /// well-formed request id; Downloads validates every argument. Replies carry a message, never a URL.</summary>
