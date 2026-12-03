@@ -15,9 +15,12 @@ describe('Interactive plugin apps', () => {
       await app.open('/vela/title/mock-interactive-counter');
       const play = screen.getByTestId('detail-play');
       await expect(play).toHaveAttribute('href', '/vela/play/app/mock-interactive-counter');
+      await page.clock.install();
       await play.tap();
       const menu = screen.getByRole('button', 'App menu');
       await expect(menu).toBeVisible({ timeout: 30_000 });
+      await page.clock.fastForward(25_000);
+      await expect(screen.getByTestId('interactive-status')).toHaveCount(0);
       const frame = page.getByTestId('interactive-display-frame').contentFrame();
       const total = frame.locator('#total');
       expect(await total.textContent()).toBe('0');

@@ -87,6 +87,7 @@ function InteractiveAppSurface({ id }: { id: string }) {
     pending.current = { id, type, payload: payload as Pending['payload'], after };
     setBusy(type !== 'init');
     setCommand(JSON.stringify({ protocol, version: 1, type, nonce, id, payload }));
+    clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       clear();
       if (type === 'init') setFailed(true);
