@@ -6,10 +6,21 @@ import type { GameLaunch, Library, Title } from '../packages/protocol/types';
 export const gameTitle: Title = {
   id: 'mock-blue-screen', kind: 'movie', name: 'Blue Screen',
   summary: 'A small NES homebrew cartridge that paints a blue screen and writes battery-backed RAM.',
-  genres: ['Homebrew'], artwork: [], media: { class: 'photo', role: 'game' },
+  genres: ['Homebrew'], artwork: [], media: { class: 'video', role: 'game' },
+  libraryId: 'mock-games', level: 'game',
+  presentation: { cardShape: 'landscape', viewerActions: ['favorite'], detailFacts: [{ field: 'players', label: 'Players', value: '2' }] },
+};
+export const gameSystem: Title = {
+  id: 'mock-nes', kind: 'show', name: 'Nintendo Entertainment System',
+  summary: '', genres: [], artwork: [], media: { class: 'video', role: 'system', childCounts: { game: 1 } },
+  libraryId: 'mock-games', level: 'system', presentation: { cardShape: 'square', viewerActions: [] },
 };
 export const gameLibrary: Library = {
   id: 'mock-games', name: 'Games', experience: 'games', kind: 'mixed', artwork: [],
+  levels: [
+    { key: 'system', label: 'Platforms', presentation: { cardShape: 'square', viewerActions: [] } },
+    { key: 'game', label: 'Cartridges', parent: 'system', presentation: { cardShape: 'landscape', viewerActions: ['favorite'] } },
+  ],
   browse: { defaultSort: 'title', defaultDirection: 'asc', sorts: [{ id: 'title', directions: ['asc'] }], filters: {} },
 };
 

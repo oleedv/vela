@@ -409,9 +409,47 @@ export class Catalogue {
       hasDiscMenus(connection.adapter, features.discMenus)) model.canOpenDiscMenu = true;
     if (answer.title.media?.role === 'game') {
       model.canPlay = gamePlayable(answer.title.media.role, this.platformPlaysGames && connection.adapter instanceof EtherAdapter);
+      if (model.canPlay) model.playTarget = `${id}|game`;
+    }
+    if (connection.adapter instanceof EtherAdapter && answer.title.libraryId && answer.title.level) {
+      try {
+        const levels = await connection.adapter.libraryLevels(answer.title.libraryId);
+        const children = levels.filter(level => level.parent === answer.title.level);
+        if (children.length) {
+          model.related = await this.childRows(connection.adapter, id, answer.title.libraryId, children, images, signal);
+          model.seasons = [];
+          model.episodes = [];
+          model.pending = model.pending.filter(section => section !== 'seasons' && section !== 'episodes');
+        }
+      } catch {
+        signal?.throwIfAborted();
+        // The standard detail answer remains usable if plugin children fail to load.
+      }
     }
     this.pending.answered(id, answer);
     return { model, answer };
+  }
+
+  private async childRows(
+    adapter: EtherAdapter, id: string, library: string, levels: V.LibraryLevel[], images: Images, signal?: AbortSignal,
+  ): Promise<Row[]> {
+    return (await Promise.all(levels.map(async level => {
+      const items = new Map<string, V.RowEntry>();
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      for (let page = 0; page < 100; page++) {
+        const result = await adapter.children(id, cursor, 100, undefined, signal, level.key);
+        for (const title of result.items) items.set(title.id, { id: title.id, kind: 'title', title, receiptToken: '' });
+        if (result.continuation !== 'more') break;
+        if (!result.nextCursor || seen.has(result.nextCursor)) throw new Error('Invalid title children continuation');
+        cursor = result.nextCursor;
+        seen.add(cursor);
+      }
+      return feedRow({
+        id: `${id}:${level.key}`, library, name: level.label, purpose: 'recommendation',
+        continuation: 'exhausted', receiptToken: '', items: [...items.values()],
+      }, images, this.artWidth());
+    }))).filter(row => row.items.length > 0);
   }
 
   private titleDetail(connection: Connection, id: string, signal?: AbortSignal): Promise<V.TitleDetail> {

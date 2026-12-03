@@ -82,14 +82,10 @@ export function isAudioRole(cls: V.MediaClass, role: V.MediaRole): boolean {
     || (cls === 'audiobook' && role === 'item') || (cls === 'music' && role === 'item');
 }
 
-function gameRole(role: unknown): boolean {
-  return role === 'game' || role === 'system';
-}
-
-/** A plugin title's role on the shared detail page, including Games' photo-compatible projection. */
+/** A plugin video title's own role (a concert), '' for ordinary video and every other title. */
 export function videoRole(title: V.Title): string {
   const media = title.media;
-  if (!media || typeof media.role !== 'string' || (mediaClass(media.class) !== 'video' && !gameRole(media.role))) return '';
+  if (!media || mediaClass(media.class) !== 'video' || typeof media.role !== 'string') return '';
   const role = media.role.trim();
   return role === 'item' ? '' : role;
 }
@@ -98,7 +94,7 @@ export function videoRole(title: V.Title): string {
  * Video titles have no CardMedia, so this is how their page links back to the container. */
 export function videoParents(title: V.Title): MediaParent[] {
   const media = title.media;
-  if (!media || (mediaClass(media.class) !== 'video' && !gameRole(media.role))) return [];
+  if (!media || mediaClass(media.class) !== 'video') return [];
   return (media.parents ?? []).filter(p => p && typeof p.id === 'string' && p.id && typeof p.name === 'string' && p.name)
     .map(p => ({ id: p.id, name: p.name, role: mediaRole(p.role) }));
 }
@@ -106,7 +102,7 @@ export function videoParents(title: V.Title): MediaParent[] {
 /** The media facts of a title, or undefined for video (and titles from servers without media). */
 export function cardMedia(title: V.Title): CardMedia | undefined {
   const media = title.media;
-  if (!media || gameRole(media.role)) return undefined;
+  if (!media) return undefined;
   const cls = mediaClass(media.class);
   if (cls === 'video') return undefined;
   const role = mediaRole(media.role);

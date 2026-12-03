@@ -219,6 +219,13 @@ export interface WatchState { positionSeconds: number; played: boolean; favorite
 export interface TitleRating { source: string; kind: 'critic' | 'audience'; value: number; scale: number; state?: string; votes?: number; url?: string }
 export interface ThemeMusic { url: string; expiresAt: Timestamp; durationSeconds?: number;
   /** Measured integrated loudness in LUFS; omitted when unmeasured. */ loudness?: number }
+export type TitleViewerAction = 'watched' | 'favorite' | 'watchlist' | 'rating' | 'resume' | 'playlist' | 'download';
+export interface TitlePresentation {
+  cardShape?: LibraryCard;
+  /** An explicit empty list suppresses all viewer actions. Omission keeps the normal defaults. */
+  viewerActions?: TitleViewerAction[];
+  detailFacts?: { field: string; label: string; value: string }[];
+}
 export interface Title {
   /** A disc image whose menus can run (features.discMenus). */ disc?: TitleDisc;
   id: ID; kind: TitleKind; name: string; summary: string; year?: number; /** Original air/release date, YYYY-MM-DD. */ airDate?: string; dateDisplay?: 'date'; genres: string[];
@@ -227,6 +234,10 @@ export interface Title {
   ratings?: TitleRating[]; artwork: ArtworkRef[]; watch?: WatchState; themeMusic?: ThemeMusic;
   showId?: ID; showName?: string; seasonId?: ID; seasonNumber?: number; episodeNumber?: number;
   /** Media class, role and relations; omitted for video by servers that predate it. */ media?: TitleMedia;
+  /** For a plugin item, its owning library and declared level. */
+  libraryId?: ID;
+  level?: string;
+  presentation?: TitlePresentation;
 }
 /** Where an extra comes from, when the server knows: `youtube` (a TMDB trailer). Omitted otherwise. */
 export type ExtraSource = 'youtube';
@@ -702,7 +713,12 @@ export interface LibraryBrowseOptions {
   /** Boolean fields declare support; kind lists supported values. */
   filters: { facets?: LibraryFacet[]; kind?: TitleKind[]; genre?: boolean; genres?: string[]; year?: boolean; played?: boolean; favorite?: boolean; collectionId?: boolean };
 }
+export interface LibraryLevel {
+  key: string; label: string; parent?: string; media?: MediaClass; role?: string;
+  presentation?: Omit<TitlePresentation, 'detailFacts'> & { detailFacts?: { field: string; label: string }[] };
+}
 export interface Library { /** Omitted: 'video'. */ media?: MediaClass;
+  levels?: LibraryLevel[];
   /** How the library opens (features.libraryExperiences); omitted: chosen by `media` and `kind`. */ experience?: LibraryExperience;
   presentation?: { card: LibraryCard }; dateDisplay?: 'year' | 'date'; tabs?: LibraryTab[]; id: ID; name: string; kind: 'movies' | 'shows' | 'live' | 'mixed'; artwork: ArtworkRef[]; browse: LibraryBrowseOptions }
 export interface LibrariesQuery { cursor?: Cursor; limit?: number }

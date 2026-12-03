@@ -19,7 +19,6 @@ function ListenLibrary({ id, params }: LibrarySectionProps) { return <ListenSect
 
 export const EXPERIENCE_SECTIONS: Record<VelaExperience, ComponentType<LibrarySectionProps>> = {
   watch: WatchLibrary,
-  games: WatchLibrary,
   listen: ListenLibrary,
   read: ReadLibrary,
   gallery: GalleryLibrary,

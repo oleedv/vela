@@ -409,6 +409,8 @@ function statesOf(node: Node): NonNullable<Node['states']> {
 }
 
 const readRowCardAspect = flagBinding((c: Ctx) => rowCardAspect(c.row?.card) ?? '', null);
+const readItemCardAspect = flagBinding((c: Ctx) => rowCardAspect(c.card?.cardShape) ?? '', null);
+const readItemArtworkFit = flagBinding((c: Ctx) => c.card?.cardShape === 'landscape' ? 'contain' : '', null);
 
 function convert(node: Node, depth: number, r: Context, rowItem = false): RNode {
   if (++r.count > MAX_NODES) throw new Error(`A skin document draws at most ${MAX_NODES} nodes`);
@@ -438,12 +440,17 @@ function convert(node: Node, depth: number, r: Context, rowItem = false): RNode 
   if (!r.screen) node = skinRewrites(node, r);
   const n = node as Node & { below?: Record<string, Style>; above?: Record<string, Style> };
   const style = variant(n, r, node.style);
-  const rowCardFrame = rowItem && node.type === 'box' && isRowCardFrame(node, style);
+  const cardFrame = !r.screen && node.type === 'box' && isRowCardFrame(node, style);
+  const cardArtwork = !r.screen && node.type === 'image' && (node.src === '{card.poster}' || node.src === '{card.backdrop}');
   const layer = (s: Style, extra: { hover?: Style; focus?: Style; groupHover?: Style; groupFocus?: Style; label?: string }): Layer => {
     const rows = css(s, r);
     const aspect = rows['aspect-ratio'];
-    if (rowCardFrame && aspect !== undefined) {
-      rows['aspect-ratio'] = { parts: [readRowCardAspect], fallback: aspect };
+    if (cardFrame && aspect !== undefined) {
+      const fallback = rowItem ? { parts: [readRowCardAspect], fallback: aspect } : aspect;
+      rows['aspect-ratio'] = { parts: [readItemCardAspect], fallback };
+    }
+    if (cardArtwork && rows['object-fit'] !== undefined) {
+      rows['object-fit'] = { parts: [readItemArtworkFit], fallback: rows['object-fit'] };
     }
     return { style: rows, hover: extra.hover && css(extra.hover, r), focus: extra.focus && css(extra.focus, r),
       groupHover: extra.groupHover && css(extra.groupHover, r), groupFocus: extra.groupFocus && css(extra.groupFocus, r),

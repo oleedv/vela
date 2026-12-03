@@ -185,6 +185,7 @@ const phoneShapes = {
   velaCardTile: { width: 112, aspect: [1, 1] },
 } as const satisfies Record<string, CardShape>;
 const aspectOf = (shape: CardShape) => `${shape.aspect[0]} / ${shape.aspect[1]}`;
+const declaredArtwork = { test: 'card.artworkShape' } as const;
 export const card: Node = {
   type: 'box',
   group: true,
@@ -589,7 +590,12 @@ function shaped(width: string, shape: CardShape, landscape: boolean): Node {
   const f = frame as BoxNode;
   const [poster, backdrop, ...art] = f.children ?? [];
   const pictures = landscape
-    ? [{ ...(backdrop as Node), when: [{ test: 'card.backdrop' }] }, { ...(poster as Node), when: [{ test: 'card.backdrop', not: true }, { test: 'card.poster' }] }]
+    ? [
+      { ...(backdrop as Node), when: [{ ...declaredArtwork, not: true }, { test: 'card.backdrop' }] },
+      { ...(poster as Node), when: [{ ...declaredArtwork, not: true }, { test: 'card.backdrop', not: true }, { test: 'card.poster' }] },
+      { ...(poster as Node), when: [declaredArtwork, { test: 'card.poster' }] },
+      { ...(backdrop as Node), when: [declaredArtwork, { test: 'card.poster', not: true }, { test: 'card.backdrop' }] },
+    ]
     : [poster as Node, backdrop as Node];
   return {
     ...base,

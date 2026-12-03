@@ -26,7 +26,7 @@ import { archivePlan, archiveRange, catchUpFeature, checkTimeshiftCommand, event
 import { admitTile, createGroup, endGroup, initSports, liveEventOnChannel, placeTile, capTileHeight, replanTile, setWatchProgramme, sportsAdmin, sportsEnabled, sportsLogo } from './sports';
 import { screensAdmin, screensApi, screensBootstrap } from './screens';
 import { embedStub, servedExtras, trailerEmbed, trailerEmbedAdmin, trailerEmbedFeature } from './trailer-embed';
-import { gameLibrary, gameTitle, mockGameLaunch, mockGameResource, resetMockGames } from './games';
+import { gameLibrary, gameSystem, gameTitle, mockGameLaunch, mockGameResource, resetMockGames } from './games';
 const scaleCount = Number(process.env.VELA_MOCK_GUIDE_SCALE);
 const scaleFixture = scaleCount === 1000 || scaleCount === 10000 ? scaleGuide(scaleCount) : undefined;
 const channels = scaleFixture?.channels ?? defaultChannels;
@@ -176,7 +176,7 @@ let gamesEnabled = false;
 const isMedia = (libraryId: string) => mediaEnabled && isMediaLibrary(libraryId);
 /** A library's entries; media libraries list the root level, or `level` when a tab names one. */
 const libraryEntries = (id: string, level?: string): V.RowEntry[] => id === gameLibrary.id
-  ? [{ id: gameTitle.id, kind: 'title', title: gameTitle, receiptToken: '' }] : isMedia(id) ? mediaLibraryEntries(id, level) ?? []
+  ? [{ id: gameSystem.id, kind: 'title', title: gameSystem, receiptToken: '' }] : isMedia(id) ? mediaLibraryEntries(id, level) ?? []
   : [
     ...fixtureLibraryEntries(labPreset ? id === '1' ? 'movies' : id === '2' || id === '4' ? 'shows' : id : id),
     ...((labPreset ? id === '1' : id === 'movies') ? discEntries : []),
@@ -747,6 +747,13 @@ async function api(req: Request, url: URL, body: any): Promise<Response> {
   }
   if (gamesEnabled && path === `/titles/${gameTitle.id}` && method === 'GET') {
     return cached(req, { title: gameTitle, canPlay: false, extras: [], cast: [], chapters: [] } satisfies V.TitleDetail, g.id);
+  }
+  if (gamesEnabled && path === `/titles/${gameSystem.id}` && method === 'GET') {
+    return cached(req, { title: gameSystem, seasons: [gameTitle], canPlay: false, extras: [], cast: [], chapters: [] } satisfies V.TitleDetail, g.id);
+  }
+  if (gamesEnabled && path === `/titles/${gameSystem.id}/children` && method === 'GET') {
+    const items = url.searchParams.get('level') === gameTitle.level ? [gameTitle] : [];
+    return cached(req, { items, continuation: 'exhausted' } satisfies V.ChildrenPage, g.id);
   }
   if (method === 'GET' && path === '/calendar') {
     if (!calendarFeature()?.available) fail('not-found', 'feature_unavailable', 'Calendar is unavailable');

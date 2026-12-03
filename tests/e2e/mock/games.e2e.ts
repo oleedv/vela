@@ -17,9 +17,15 @@ describe('Games', () => {
       await app.open('/vela/search?q=Blue%20Screen');
       await expect(screen.getByTestId('title-mock-blue-screen').first()).toBeVisible({ timeout: 30_000 });
       await app.open('/vela/library/mock-games?view=library');
+      const system = screen.getByTestId('title-mock-nes').first();
+      await expect(system).toBeVisible({ timeout: 30_000 });
+      await system.tap();
+      await expect(screen.getByRole('heading', 'Cartridges')).toBeVisible();
+      await expect(screen.getByTestId('detail-watch-played')).toHaveCount(0);
       const cartridge = screen.getByTestId('title-mock-blue-screen').first();
       await expect(cartridge).toBeVisible({ timeout: 30_000 });
       await cartridge.tap();
+      await expect(screen.getByText('Players: 2')).toBeVisible();
       const play = screen.getByTestId('detail-play');
       await expect(play).toHaveAttribute('href', '/vela/play/game/mock-blue-screen');
       await play.tap();
