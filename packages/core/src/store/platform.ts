@@ -43,7 +43,7 @@ export interface VelaPlatform {
   /** This device plays YouTube trailers in YouTube's privacy-enhanced embed when the server allows it
    * (platformEmbedsTrailers: browsers, desktops, phones and tablets; never TVs). */
   trailerEmbed?: boolean;
-  /** The local host can run an isolated game runtime. */
+  /** The local host can mount an isolated interactive plugin. */
   clientLaunch?: boolean;
   /** Development against mock-server: the Ether server signs in as its demo viewer. */
   mock?: boolean;

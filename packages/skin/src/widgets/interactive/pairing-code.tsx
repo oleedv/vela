@@ -18,7 +18,7 @@ export function CompanionPairingCode({ url }: { url: string }) {
     return { path: commands.join(''), size: count + 8 };
   }, [url]);
   return (
-    <View style={styles.container} testID="game-pairing-code">
+    <View style={styles.container} testID="companion-pairing-code">
       <Svg width={256} height={256} viewBox={`0 0 ${size} ${size}`} accessibilityLabel="Controller pairing QR code">
         <Rect width={size} height={size} fill="#fff" />
         <Path d={path} fill="#000" />
