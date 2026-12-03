@@ -1,10 +1,9 @@
 import { useLocalSearchParams, useNavigation, usePreventRemove } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppState, StyleSheet, View } from 'react-native';
 import { VelaError, type ClientLaunch, type ClientLaunchAction } from '@vela/core';
 import { canLaunchPluginApp, canListenForCompanions, VelaEmbedView } from '@vela/player';
-import { CompanionPairingCode } from '@vela/skin';
+import { InteractiveAppControls } from '@vela/skin';
 import { quietPlayback } from '@vela/skin/src/quiet-playback';
 import { useScreenAwake } from '@vela/skin/src/widgets/player/wake-lock';
 import { clientLaunchParentOrigin } from '../../../src/data/platform';
@@ -27,9 +26,9 @@ export default function PluginApp() {
 }
 
 function InteractiveAppSurface({ id }: { id: string }) {
-  const { store } = useVela();
+  const { host, store } = useVela();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+  const skin = host('watch', id);
   const [launch, setLaunch] = useState<ClientLaunch>();
   const [revision, setRevision] = useState(0);
   const [command, setCommand] = useState<string>();
@@ -230,7 +229,7 @@ function InteractiveAppSurface({ id }: { id: string }) {
     if (!send('quit', undefined, close)) setMenu(true);
   }, [confirmation, launch, ready, send]);
   usePreventRemove(!!launch, ({ data }) => {
-    if (ready && !menu) { setMenu(true); return; }
+    if (ready) { setMenu(open => !open); return; }
     finish(() => navigation.dispatch(data.action));
   });
   useEffect(() => {
@@ -281,71 +280,59 @@ function InteractiveAppSurface({ id }: { id: string }) {
   const actionParameters = new Map(actions.flatMap(action => action.parameter ? [[parameterKey(action.parameter), action.parameter] as const] : []));
   const companion = launch?.companion;
 
+  const primary = paused ? 'resume' : 'pause';
+  const menuActions = !ready || !menu ? [] : [
+    { id: 'primary', label: paused ? 'Resume' : 'Pause', disabled: busy, onPress: () => send(primary) },
+    ...[...actionParameters].map(([key, parameter]) => {
+      const value = parameters[key] ?? parameter.default;
+      return { id: key, label: `${parameter.label} ${value}`, disabled: busy,
+        onPress: () => setParameters(previous => ({ ...previous, [key]: value < parameter.max ? value + 1 : parameter.min })) };
+    }),
+    ...actions.map(action => ({ id: `plugin:${action.id}`, label: action.label, disabled: busy,
+      onPress: () => send('invoke', { actionId: action.id, value: action.parameter
+        ? parameters[parameterKey(action.parameter)] ?? action.parameter.default : undefined }) })),
+    ...(confirmation ? [{ id: 'confirm', label: confirmation.label, disabled: busy,
+      onPress: () => send(confirmation.request.type, { ...confirmation.request.payload, confirmationToken: confirmation.token }, confirmation.request.after) }] : []),
+    ...(companion ? [{ id: 'companions', label: pairing ? 'Hide companions' : 'Companions',
+      onPress: () => setPairing(open => !open) }] : []),
+  ];
+  const companions = ready && menu && pairing && companion
+    ? Array.from({ length: companion.lastSlot - companion.firstSlot + 1 }, (_, index) => {
+      const slot = companion.firstSlot + index;
+      const controller = slots[slot];
+      const active = !!(controller?.joined || controller?.url);
+      return {
+        slot, url: controller?.url,
+        status: `Companion ${slot}: ${controller?.joined ? 'Connected' : controller?.url ? 'Waiting' : 'Free'}`,
+        action: {
+          label: active ? `Remove companion ${slot}` : `Pair companion ${slot}`,
+          disabled: busy || loadingCompanion,
+          onPress: () => send(active ? 'revokeController' : 'reserveController', { slot }),
+        },
+      };
+    }) : [];
+  const toggleMenu = () => setMenu(open => !open);
+
   return (
     <View style={styles.root} testID="interactive-surface">
       {launch && !failed && (
         <VelaEmbedView interactive playerUrl={launch.playerUrl} page="" pageOrigin=""
           handshake="" command={command} companionBundle={companionBundle} onMessage={receive}
           inputActive={ready && !paused && !menu && !suspended} suspended={suspended}
-          onMenuRequest={() => { if (ready) setMenu(open => !open); }}
+          onMenuRequest={ready ? toggleMenu : undefined}
           onFailure={() => { clear(); setReady(false); setAwaitingStart(false); setFailed(true); setMessage('The app player closed.'); }}
           accessibilityLabel="Interactive app" style={StyleSheet.absoluteFill} testID="interactive-display" />
       )}
-      <View style={[styles.controls, { paddingTop: insets.top + 12, paddingRight: insets.right + 12 }]}>
-        {ready && <Button label="App menu" onPress={() => setMenu(open => !open)} preferred={!menu} />}
-        {!ready && <Button label="Back" onPress={() => finish(back)} preferred />}
-        {failed && canLaunchPluginApp() && <Button label="Retry" onPress={retry} />}
-      </View>
-      {((!ready && !awaitingStart) || menu) && (
-        <View style={styles.panel}>
-          {message ? <Text accessibilityRole="text" style={styles.text} testID="interactive-status">{message}</Text>
-            : !ready && <Text style={styles.text} testID="interactive-status">Opening app…</Text>}
-          {ready && launch && <>
-            <Button label={paused ? 'Resume' : 'Pause'} disabled={busy} onPress={() => send(paused ? 'resume' : 'pause')} preferred />
-            {[...actionParameters].map(([key, parameter]) => {
-              const value = parameters[key] ?? parameter.default;
-              return <Button key={key} label={`${parameter.label} ${value}`} disabled={busy}
-                onPress={() => setParameters(previous => ({ ...previous, [key]: value < parameter.max ? value + 1 : parameter.min }))} />;
-            })}
-            {actions.map(action => <Button key={action.id} label={action.label} disabled={busy}
-              onPress={() => send('invoke', { actionId: action.id, value: action.parameter
-                ? parameters[parameterKey(action.parameter)] ?? action.parameter.default : undefined })} />)}
-            {confirmation && <Button label={confirmation.label} disabled={busy}
-              onPress={() => send(confirmation.request.type, { ...confirmation.request.payload, confirmationToken: confirmation.token }, confirmation.request.after)} />}
-            {companion && <Button label={pairing ? 'Hide companions' : 'Companions'}
-              onPress={() => setPairing(open => !open)} />}
-            {pairing && companion && Array.from({ length: companion.lastSlot - companion.firstSlot + 1 }, (_, index) => companion.firstSlot + index).map(player => {
-              const controller = slots[player];
-              return <View key={player} style={styles.controller}>
-                <Text style={styles.text}>{`Companion ${player}: ${controller?.joined ? 'Connected' : controller?.url ? 'Waiting' : 'Free'}`}</Text>
-                {controller?.url && <CompanionPairingCode url={controller.url} />}
-                <Button label={controller?.joined || controller?.url ? `Remove companion ${player}` : `Pair companion ${player}`}
-                  disabled={busy || loadingCompanion} onPress={() => send(controller?.joined || controller?.url ? 'revokeController' : 'reserveController', { slot: player })} />
-              </View>;
-            })}
-            <Button label="Quit app" disabled={busy} onPress={() => finish(back)} />
-          </>}
-        </View>
-      )}
+      {skin && <InteractiveAppControls host={skin} open={ready && menu}
+        trigger={ready ? { label: 'App menu', onPress: toggleMenu } : { label: 'Back', onPress: () => finish(back) }}
+        retry={failed && canLaunchPluginApp() ? { label: 'Retry', onPress: retry } : undefined}
+        status={ready && menu ? message : !ready && !awaitingStart ? message || 'Opening app…' : undefined}
+        actions={menuActions} companions={companions}
+        quit={ready && menu ? { label: 'Quit app', disabled: busy, onPress: () => finish(back) } : undefined} />}
     </View>
   );
 }
 
-function Button({ label, onPress, preferred, disabled }: { label: string; onPress(): void; preferred?: boolean; disabled?: boolean }) {
-  const [focused, setFocused] = useState(false);
-  return <Pressable disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-    hasTVPreferredFocus={preferred} style={[styles.button, focused && styles.focused, disabled && styles.disabled]} accessibilityRole="button">
-    <Text style={styles.text}>{label}</Text>
-  </Pressable>;
-}
-
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
-  controls: { position: 'absolute', top: 0, right: 0, flexDirection: 'row', gap: 8, zIndex: 1 },
-  controller: { gap: 4 },
-  panel: { backgroundColor: '#17191f', borderRadius: 12, padding: 16, minWidth: 210, gap: 8 },
-  button: { backgroundColor: '#262a35', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, borderWidth: 2, borderColor: 'transparent' },
-  focused: { borderColor: '#fff' },
-  disabled: { opacity: 0.5 },
-  text: { color: '#fff', fontSize: 16 },
+  root: { flex: 1, backgroundColor: '#000' },
 });

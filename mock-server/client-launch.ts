@@ -88,7 +88,7 @@ const companionPage = '<!doctype html><button id="increment">Increment</button><
 export function mockCounterResource(req: Request, origin: string): Response | undefined {
   const path = new URL(req.url).pathname;
   const launch = /^\/vela\/v0\/launch\/([^/]+)\/(.*)$/.exec(path);
-  const relay = /^\/vela\/v0\/pad\/([^/]+)\/?(.*)$/.exec(path);
+  const relay = /^\/vela\/v0\/companion\/([^/]+)\/?(.*)$/.exec(path);
   const ticket = launch ? tickets.get(launch[1]!) :
     relay ? [...tickets.values()].find(item => item.companion === relay[1]) : undefined;
   if (!ticket) return undefined;
@@ -116,7 +116,7 @@ export function mockCounterResource(req: Request, origin: string): Response | un
     const nonce = crypto.randomUUID();
     const scope = origin + '/vela/v0/';
     const config = JSON.stringify({ parentOrigin: ticket.parent, countUrl: scope + 'launch/' + launch[1] + '/count',
-      companionUrl: scope + 'pad/' + ticket.companion }).replace(/</g, '\\u003c');
+      companionUrl: scope + 'companion/' + ticket.companion }).replace(/</g, '\\u003c');
     return respond(`<!doctype html><main><output id="total">0</output><div id="mode">Starting</div></main>
       <script nonce="${nonce}">window.COUNTER=${config}</script><script type="module" src="counter.js"></script>`, 'text/html', {
       'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}' ${origin}; connect-src ${scope}; frame-ancestors ${ticket.parent || "'none'"}`,

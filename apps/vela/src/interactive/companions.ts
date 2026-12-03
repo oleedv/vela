@@ -49,7 +49,7 @@ function pairingUrl(raw: unknown, transport: string | undefined, playerUrl: stri
       const local = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)/.test(url.hostname)
         && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(url.hostname);
       if (url.protocol === 'http:' && local && url.port && /^\/companion\/[A-Za-z\d_-]{22,}\/?$/.test(url.pathname)) return url.href;
-    } else if (url.origin === new URL(playerUrl).origin && /\/vela\/v0\/pad\/[A-Za-z\d._~-]+\/?$/.test(url.pathname)) {
+    } else if (url.origin === new URL(playerUrl).origin && /\/vela\/v0\/companion\/[A-Za-z\d._~-]+\/?$/.test(url.pathname)) {
       return url.href;
     }
   } catch { /* ignore an invalid pairing address */ }

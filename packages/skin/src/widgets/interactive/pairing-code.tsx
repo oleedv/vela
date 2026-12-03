@@ -2,8 +2,10 @@ import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import qrcode from 'qrcode-generator';
+import { useLook } from '../common/look';
 
 export function CompanionPairingCode({ url }: { url: string }) {
+  const { text } = useLook();
   const { path, size } = useMemo(() => {
     const code = qrcode(0, 'M');
     code.addData(url);
@@ -23,12 +25,12 @@ export function CompanionPairingCode({ url }: { url: string }) {
         <Rect width={size} height={size} fill="#fff" />
         <Path d={path} fill="#000" />
       </Svg>
-      <Text selectable style={styles.url}>{url}</Text>
+      <Text selectable style={[styles.url, text({ color: '$ui.inkSecondary', 'font-size': '14px' })]}>{url}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { alignItems: 'center', gap: 8 },
-  url: { color: '#fff', fontSize: 16, textAlign: 'center', maxWidth: 420 },
+  url: { textAlign: 'center', maxWidth: 288 },
 });

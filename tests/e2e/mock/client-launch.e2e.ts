@@ -24,6 +24,11 @@ describe('Interactive plugin apps', () => {
       await page.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
       await page.keyboard.press('Space');
       await expect.poll(() => total.textContent()).toBe('1');
+      const panel = screen.getByTestId('interactive-menu');
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
       await menu.tap();
       await screen.getByRole('button', 'Pause').tap();
       await expect.poll(() => frame.locator('#mode').textContent()).toBe('Paused');
@@ -33,9 +38,9 @@ describe('Interactive plugin apps', () => {
       await screen.getByRole('button', 'Resume').tap();
       await screen.getByRole('button', 'Companions').tap();
       await screen.getByRole('button', 'Pair companion 2').tap();
-      const link = page.getByText(/^http:\/\/.*\/vela\/v0\/pad\//).first();
+      const link = page.getByText(/^http:\/\/.*\/vela\/v0\/companion\//).first();
       const url = await link.textContent({ timeout: 10_000 });
-      expect(url?.startsWith(origin + '/vela/v0/pad/')).toBe(true);
+      expect(url?.startsWith(origin + '/vela/v0/companion/')).toBe(true);
       const companion = await page.context().newPage();
       try {
         await companion.goto(url!);
