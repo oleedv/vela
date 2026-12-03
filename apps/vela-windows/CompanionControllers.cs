@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 namespace Vela.Windows;
 
 /// <summary>Direct phone controls on one private LAN interface, with no HTTP.sys URL reservation.</summary>
-internal sealed partial class GamePhones : IDisposable
+internal sealed partial class CompanionControllers : IDisposable
 {
     private sealed class Pairing(string token)
     {
@@ -27,18 +27,18 @@ internal sealed partial class GamePhones : IDisposable
     private readonly Dictionary<string, byte[]> assets;
     private readonly string authority;
     private readonly string origin;
-    private readonly JsonElement hints;
-    private readonly int players;
-    private readonly HashSet<string> buttons;
+    private readonly JsonElement? configuration;
+    private readonly int firstSlot;
+    private readonly int lastSlot;
     private readonly Action<object> emit;
 
-    private GamePhones(IPAddress address, Dictionary<string, byte[]> assets, JsonElement hints, int players,
-        HashSet<string> buttons, Action<object> emit)
+    private CompanionControllers(IPAddress address, Dictionary<string, byte[]> assets, JsonElement? configuration, int firstSlot,
+        int lastSlot, Action<object> emit)
     {
         this.assets = assets;
-        this.hints = hints;
-        this.players = players;
-        this.buttons = buttons;
+        this.configuration = configuration;
+        this.firstSlot = firstSlot;
+        this.lastSlot = lastSlot;
         this.emit = emit;
         listener = new(address, 0);
         listener.Start(8);
@@ -47,14 +47,24 @@ internal sealed partial class GamePhones : IDisposable
         _ = Serve();
     }
 
-    internal static GamePhones? Open(JsonElement hints, Action<object> emit)
+    internal static CompanionControllers? Open(JsonElement hints, Action<object> emit)
     {
-        if (hints.ValueKind != JsonValueKind.Object || !hints.TryGetProperty("players", out var count) ||
-            !count.TryGetInt32(out int players) || players is < 2 or > 4 ||
-            !hints.TryGetProperty("buttons", out var labels) || labels.ValueKind != JsonValueKind.Array ||
-            labels.GetArrayLength() > 40) return null;
-        var buttons = labels.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() : null).ToArray();
-        if (buttons.Any(button => button is not { Length: > 0 and <= 40 })) return null;
+        if (hints.ValueKind != JsonValueKind.Object || !hints.TryGetProperty("firstSlot", out var first) ||
+            !first.TryGetInt32(out int minimum) || minimum is < 2 or > 16 ||
+            !hints.TryGetProperty("lastSlot", out var last) || !last.TryGetInt32(out int maximum) ||
+            maximum < minimum || maximum > 16 || !hints.TryGetProperty("assets", out var bundle) ||
+            bundle.ValueKind != JsonValueKind.Object || !bundle.TryGetProperty("index.html", out _)) return null;
+        Dictionary<string, byte[]> files = [];
+        int bytes = 0;
+        foreach (var file in bundle.EnumerateObject())
+        {
+            if (files.Count >= 17 || file.Name != "index.html" && !AssetFilename().IsMatch(file.Name) ||
+                file.Value.ValueKind != JsonValueKind.String) return null;
+            var content = Encoding.UTF8.GetBytes(file.Value.GetString()!);
+            bytes += content.Length;
+            if (content.Length > 96 * 1024 || bytes > 384 * 1024 || !files.TryAdd(file.Name, content)) return null;
+        }
+        JsonElement? configuration = hints.TryGetProperty("configuration", out var config) ? config.Clone() : null;
         var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(network =>
             network.OperationalStatus == OperationalStatus.Up &&
             network.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 &&
@@ -62,20 +72,18 @@ internal sealed partial class GamePhones : IDisposable
         var address = nic?.GetIPProperties().UnicastAddresses.Select(item => item.Address)
             .FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork && PrivateAddress().IsMatch(ip.ToString()));
         if (address is null) return null;
-        var files = new[] { "index.html", "pad.js", "pad.css" }.ToDictionary(
-            name => name, name => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "vela-game-pad", name)));
-        return new GamePhones(address, files, hints.Clone(), players, buttons.Select(button => button!).ToHashSet(), emit);
+        return new CompanionControllers(address, files, configuration, minimum, maximum, emit);
     }
 
     internal string? Reserve(int slot)
     {
         lock (slots)
         {
-            if (stop.IsCancellationRequested || slot < 2 || slot > players) return null;
+            if (stop.IsCancellationRequested || slot < firstSlot || slot > lastSlot) return null;
             Revoke(slot);
             string token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
             slots[slot] = new(token);
-            return $"{origin}/pad/{token}/";
+            return $"{origin}/companion/{token}/";
         }
     }
 
@@ -145,7 +153,7 @@ internal sealed partial class GamePhones : IDisposable
             lock (slots)
                 selected = slots.FirstOrDefault(entry => entry.Value.Token == match.Groups[1].Value && entry.Value.Expires > Environment.TickCount64);
             if (selected.Value is null) { await Reply(stream, "404 Not Found", [], "", deadline.Token); return; }
-            string root = $"/pad/{selected.Value.Token}/";
+            string root = $"/companion/{selected.Value.Token}/";
             if (!first[1].StartsWith(root, StringComparison.Ordinal))
             {
                 await Reply(stream, "307 Temporary Redirect", [], $"Location: {root}\r\n", deadline.Token);
@@ -158,7 +166,11 @@ internal sealed partial class GamePhones : IDisposable
                 return;
             }
             if (!assets.TryGetValue(name, out var bytes)) { await Reply(stream, "404 Not Found", [], "", deadline.Token); return; }
-            string mime = name == "index.html" ? "text/html" : name == "pad.js" ? "text/javascript" : "text/css";
+            string mime = Path.GetExtension(name) switch
+            {
+                ".html" => "text/html", ".js" or ".mjs" => "text/javascript", ".css" => "text/css",
+                ".svg" => "image/svg+xml", _ => "application/json"
+            };
             await Reply(stream, "200 OK", bytes, $"Content-Type: {mime}; charset=utf-8\r\n", deadline.Token);
         }
         catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or WebSocketException or ObjectDisposedException) { }
@@ -217,7 +229,9 @@ internal sealed partial class GamePhones : IDisposable
                 if (slots.GetValueOrDefault(slot) != pair) return;
                 emit(new { type = "joined", slot });
             }
-            await phone.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { type = "joined", slot, controller = hints }),
+            Dictionary<string, object> greeting = new() { ["type"] = "joined", ["slot"] = slot };
+            if (configuration is not null) greeting["configuration"] = configuration.Value;
+            await phone.SendAsync(JsonSerializer.SerializeToUtf8Bytes(greeting),
                 WebSocketMessageType.Text, true, stop.Token);
             await Receive(phone, slot, pair);
         }
@@ -249,11 +263,11 @@ internal sealed partial class GamePhones : IDisposable
                 string? type = Text(message, "type");
                 object? input = null;
                 string? button = Text(message, "button");
-                if (type == "button" && button is not null && buttons.Contains(button) &&
+                if (type == "button" && button is { Length: > 0 and <= 64 } &&
                     message.TryGetProperty("down", out var down) && down.ValueKind is JsonValueKind.False or JsonValueKind.True)
                     input = new { type, slot, seq, button, down = down.GetBoolean() };
                 string? axis = Text(message, "axis");
-                if (type == "axis" && hints.TryGetProperty("analog", out var analog) && analog.ValueKind == JsonValueKind.True &&
+                if (type == "axis" &&
                     axis is "lx" or "ly" or "rx" or "ry" && message.TryGetProperty("value", out var amount) &&
                     amount.TryGetDouble(out var value) && value is >= -1 and <= 1)
                     input = new { type, slot, seq, axis, value };
@@ -273,9 +287,11 @@ internal sealed partial class GamePhones : IDisposable
     private static string? Text(JsonElement source, string name) =>
         source.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(css|js|mjs|json|svg)$")]
+    private static partial Regex AssetFilename();
     [GeneratedRegex(@"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)")]
     private static partial Regex PrivateAddress();
-    [GeneratedRegex(@"^/pad/([A-Za-z0-9_-]{24})(?:/(index\.html|pad\.js|pad\.css|socket)?)?$")]
+    [GeneratedRegex(@"^/companion/([A-Za-z0-9_-]{24})(?:/([A-Za-z0-9][A-Za-z0-9_.-]{0,70})?)?$")]
     private static partial Regex PadPath();
     [GeneratedRegex(@"^[A-Za-z0-9+/]{22}==$")]
     private static partial Regex SocketKey();

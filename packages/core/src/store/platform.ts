@@ -44,7 +44,7 @@ export interface VelaPlatform {
    * (platformEmbedsTrailers: browsers, desktops, phones and tablets; never TVs). */
   trailerEmbed?: boolean;
   /** The local host can run an isolated game runtime. */
-  gamePlayback?: boolean;
+  clientLaunch?: boolean;
   /** Development against mock-server: the Ether server signs in as its demo viewer. */
   mock?: boolean;
   /** The width artwork is sized for, in pixels (the display's longer side times its scale). */

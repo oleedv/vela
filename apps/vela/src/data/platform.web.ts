@@ -2,8 +2,8 @@
 // build may point elsewhere; a desktop shell implies no server), secrets in the page's storage, a sign-in link's one-time code read
 // once from the address and removed from it, and what the browser engine's probe says it plays.
 import { Dimensions, PixelRatio, Platform } from 'react-native';
-import { gameEmbeddingOrigin, platformEmbedsTrailers, type VelaPlatform } from '@vela/core';
-import { canEmbed, canPlayGames, VelaPlayer } from '@vela/player';
+import { clientLaunchOrigin, platformEmbedsTrailers, type VelaPlatform } from '@vela/core';
+import { canEmbed, canLaunchPluginApp, VelaPlayer } from '@vela/player';
 import { config, DEVELOPMENT_SERVER } from './config';
 import { consoleURL, pageServerOrigin, parseWebHandoff } from '@vela/core';
 import { secrets } from './secrets';
@@ -100,7 +100,7 @@ export function platform(): VelaPlatform {
         close: () => { if (popup && !popup.closed) popup.close(); },
       };
     },
-    gamePlayback: canPlayGames() && !!gameParentOrigin(),
+    clientLaunch: canLaunchPluginApp() && !!clientLaunchParentOrigin(),
     trailerEmbed: platformEmbedsTrailers({ os: Platform.OS, isTV: Platform.isTV }) && canEmbed(),
     mock: config.mock,
     artWidth: screenArtWidth(),
@@ -122,5 +122,5 @@ export function discInputCapabilities() {
   };
 }
 
-/** The embedding origin for the authenticated launch request. Native game views have no parent page. */
-export function gameParentOrigin(): string | undefined { return typeof window === 'undefined' ? undefined : gameEmbeddingOrigin(window.location.origin); }
+/** The embedding origin for the authenticated launch request. Native interactive views have no parent page. */
+export function clientLaunchParentOrigin(): string | undefined { return typeof window === 'undefined' ? undefined : clientLaunchOrigin(window.location.origin); }

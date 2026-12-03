@@ -34,17 +34,21 @@ class VelaEmbedModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("VelaEmbed")
     View(VelaEmbedView::class) {
-      Events("onEmbedMessage", "onEmbedFailure")
+      Events("onEmbedMessage", "onEmbedFailure", "onMenuRequest")
       Prop("page") { view: VelaEmbedView, value: String? -> view.page = value.orEmpty() }
       Prop("pageOrigin") { view: VelaEmbedView, value: String? -> view.pageOrigin = value.orEmpty() }
       Prop("frameUrl") { view: VelaEmbedView, value: String? -> view.frameUrl = value.orEmpty() }
-      Prop("gameUrl") { view: VelaEmbedView, value: String? -> view.gameUrl = value.orEmpty() }
+      Prop("interactiveUrl") { view: VelaEmbedView, value: String? -> view.interactiveUrl = value.orEmpty() }
       Prop("command") { view: VelaEmbedView, value: String? -> view.command = value.orEmpty() }
-      Prop("controllerHints") { view: VelaEmbedView, value: String? -> view.controllerHints = value.orEmpty() }
+      Prop("companionBundle") { view: VelaEmbedView, value: String? -> view.companionBundle = value.orEmpty() }
       Prop("remoteOnly") { view: VelaEmbedView, value: Boolean? -> view.remoteOnly = value == true }
+      Prop("inputActive") { view: VelaEmbedView, value: Boolean? -> view.inputActive = value == true }
+      Prop("suspended") { view: VelaEmbedView, value: Boolean? -> view.suspended = value == true }
+      Prop("bridgeScript") { view: VelaEmbedView, value: String? -> view.bridgeScript = value.orEmpty() }
       OnViewDidUpdateProps { view: VelaEmbedView ->
         view.load()
         view.deliverCommand()
+        view.updateInput()
       }
       OnViewDestroys { view: VelaEmbedView -> view.destroy() }
     }
@@ -72,16 +76,21 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   override val shouldUseAndroidLayout = true
   private val onEmbedMessage by EventDispatcher<Map<String, Any?>>()
   private val onEmbedFailure by EventDispatcher<Map<String, Any?>>()
+  private val onMenuRequest by EventDispatcher<Map<String, Any?>>()
   var page = ""
   var pageOrigin = ""
   var frameUrl = ""
-  var gameUrl = ""
+  var interactiveUrl = ""
   var command = ""
   var remoteOnly = false
-  var controllerHints = ""
-  private var gamePad: GamePadInput? = null
-  private var phoneServer: GamePhoneServer? = null
+  var companionBundle = ""
+  var bridgeScript = ""
+  var inputActive = false
+  var suspended = false
+  private var gamePad: StandardInputForwarder? = null
+  private var companionServer: CompanionControllerServer? = null
   private var deliveredCommand = ""
+  private var launchNonce = ""
   private var loaded: List<String>? = null
   private var player: EmbedFrameRule? = null
   private var failed = false
@@ -121,11 +130,11 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
 
   fun load() {
     if (destroyed) return
-    val next = listOf(page, pageOrigin, frameUrl, gameUrl)
+    val next = listOf(page, pageOrigin, frameUrl, interactiveUrl)
     if (loaded == next) return
-    closePhones()
-    if (gameUrl.isNotEmpty()) {
-      val game = EmbedFrameRule.of(gameUrl)
+    closeCompanions()
+    if (interactiveUrl.isNotEmpty()) {
+      val game = EmbedFrameRule.of(interactiveUrl)
       if (game == null || !Regex("/vela/v0/launch/[A-Za-z0-9._~-]+/player/$").containsMatchIn(game.path)) {
         fail("invalid")
         return
@@ -133,6 +142,7 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
       loaded = next
       player = game
       deliveredCommand = ""
+      launchNonce = ""
       failed = false
       val view = webView()
       view.settings.domStorageEnabled = false
@@ -143,7 +153,7 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
         view.isFocusableInTouchMode = false
       }
       connectGamePad()
-      view.loadUrl(gameUrl)
+      view.loadUrl(interactiveUrl)
       return
     }
     val host = EmbedFrameRule.of(pageOrigin)?.takeIf { it.path.isEmpty() || it.path == "/" }
@@ -160,32 +170,33 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   }
 
   fun deliverCommand() {
-    if (gameUrl.isEmpty() || command.isEmpty() || command == deliveredCommand) return
+    if (interactiveUrl.isEmpty() || command.isEmpty() || command == deliveredCommand) return
     deliveredCommand = command
-    if (handlePhoneCommand(command)) return
-    web?.evaluateJavascript("window.velaGameCommand?.(${JSONObject.quote(command)})", null)
+    if (handleCompanionCommand(command)) return
+    postToPlayer(command)
   }
 
-  private fun handlePhoneCommand(raw: String): Boolean {
+  private fun handleCompanionCommand(raw: String): Boolean {
     val message = runCatching { JSONObject(raw) }.getOrNull() ?: return false
     val payload = message.optJSONObject("payload")
     val type = message.optString("type")
-    if (type == "quit" || (type == "pause" && payload?.optBoolean("background") == true)) closePhones()
-    if (type != "reserveController" && type != "revokeController") return false
-    val slot = payload?.optInt("slot", -1) ?: return false
     val nonce = message.optString("nonce")
     if (!Regex("[a-f0-9]{32}").matches(nonce)) return false
-    if (phoneServer == null && type == "reserveController") {
-      val hints = runCatching { JSONObject(controllerHints) }.getOrNull() ?: return false
-      if (slot !in 2..hints.optInt("players").coerceAtMost(4)) return false
-      phoneServer = runCatching {
-        GamePhoneServer.open(context, hints) { input ->
+    launchNonce = nonce
+    if (type == "quit" || (type == "pause" && payload?.optBoolean("background") == true)) closeCompanions()
+    if (type != "reserveController" && type != "revokeController") return false
+    val slot = payload?.optInt("slot", -1) ?: return false
+    if (companionServer == null && type == "reserveController") {
+      val hints = runCatching { JSONObject(companionBundle) }.getOrNull() ?: return false
+      if (slot !in hints.optInt("firstSlot")..hints.optInt("lastSlot")) return false
+      companionServer = runCatching {
+        CompanionControllerServer.open(context, hints) { input ->
           main.post { if (!destroyed) controller(input) }
         }
       }.getOrNull()
     }
-    val server = phoneServer ?: return false
-    val reply = JSONObject().put("protocol", "ether.games").put("version", 1).put("nonce", nonce)
+    val server = companionServer ?: return false
+    val reply = JSONObject().put("protocol", "ether.clientLaunch").put("version", 1).put("nonce", nonce)
     if (type == "reserveController") {
       val url = server.reserve(slot) ?: return false
       reply.put("type", "controllerReserved").put("payload", JSONObject().put("slot", slot).put("transport", "lan").put("url", url))
@@ -198,19 +209,32 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
     return true
   }
 
-  private fun closePhones() {
-    phoneServer?.close()
-    phoneServer = null
+  private fun closeCompanions() {
+    companionServer?.close()
+    companionServer = null
   }
 
   private fun controller(input: JSONObject) {
-    val serialized = JSONObject.quote(input.toString())
-    web?.evaluateJavascript("window.velaGameController?.($serialized)", null)
+    if (launchNonce.isEmpty()) return
+    postToPlayer(JSONObject().put("protocol", "ether.clientLaunch").put("version", 1)
+      .put("type", "controllerInput").put("nonce", launchNonce).put("payload", input).toString())
+  }
+
+  private fun postToPlayer(message: String) {
+    web?.evaluateJavascript("window.postMessage(${JSONObject.quote(message)}, '*')", null)
+  }
+
+  fun updateInput() {
+    if (suspended) closeCompanions()
+    gamePad?.active = inputActive && !suspended
   }
 
   private fun connectGamePad() {
-    if (isAttachedToWindow && gameUrl.isNotEmpty() && gamePad == null) {
-      gamePad = appContext.currentActivity?.window?.let { GamePadInput(it, ::controller) }
+    if (isAttachedToWindow && interactiveUrl.isNotEmpty() && gamePad == null) {
+      gamePad = appContext.currentActivity?.window?.let { window ->
+        StandardInputForwarder(window, ::controller) { if (!suspended) onMenuRequest(emptyMap()) }
+      }
+      updateInput()
     }
   }
 
@@ -222,7 +246,7 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   override fun onDetachedFromWindow() {
     gamePad?.close()
     gamePad = null
-    closePhones()
+    closeCompanions()
     super.onDetachedFromWindow()
   }
 
@@ -231,7 +255,7 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
     destroyed = true
     gamePad?.close()
     gamePad = null
-    closePhones()
+    closeCompanions()
     main.removeCallbacksAndMessages(null)
     web?.let { view ->
       view.stopLoading()
@@ -261,10 +285,17 @@ internal class VelaEmbedView(context: Context, appContext: AppContext) : ExpoVie
   }
 
   private inner class Client : WebViewClient() {
+    override fun onPageFinished(view: WebView, url: String) {
+      if (interactiveUrl.isNotEmpty() && bridgeScript.isNotEmpty() && EmbedFrameRule.of(url) == player) {
+        // The player repeats hello until a host responds, including on WebViews without document-start injection.
+        view.evaluateJavascript(bridgeScript, null)
+      }
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       // The host page is loaded as data and never reaches here: any other main-frame navigation (a
       // link out to YouTube) stays put. A subframe may load the player only.
-      if (gameUrl.isNotEmpty() || request.isForMainFrame) return true
+      if (interactiveUrl.isNotEmpty() || request.isForMainFrame) return true
       val rule = EmbedFrameRule.of(request.url.toString())
       return rule == null || rule != player
     }

@@ -6,7 +6,7 @@ import Network
 import Darwin
 
 /// The controller page and socket share one ephemeral port on the Wi-Fi interface.
-final class GamePhones {
+final class CompanionControllers {
     private final class Pairing {
         let token = Data((0..<18).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
@@ -25,12 +25,12 @@ final class GamePhones {
         init(_ connection: NWConnection) { self.connection = connection }
     }
 
-    private let queue = DispatchQueue(label: "app.ether.vela.game.phones")
+    private let queue = DispatchQueue(label: "app.ether.vela.companions")
     private let listener: NWListener
     private let address: String
-    private let hints: [String: Any]
-    private let players: Int
-    private let buttons: Set<String>
+    private let configuration: Any?
+    private let minimumSlot: Int
+    private let maximumSlot: Int
     private let assets: [String: Data]
     private let emit: ([String: Any]) -> Void
     private var slots: [Int: Pairing] = [:]
@@ -39,26 +39,25 @@ final class GamePhones {
     private var onReady: ((Bool) -> Void)?
 
     init?(hints: [String: Any], ready: @escaping (Bool) -> Void, emit: @escaping ([String: Any]) -> Void) {
-        guard let address = Self.lanAddress(), let players = hints["players"] as? Int, (2...4).contains(players),
-              let buttons = hints["buttons"] as? [String], buttons.count <= 40,
-              buttons.allSatisfy({ !$0.isEmpty && $0.count <= 40 }),
-              let bundleURL = Bundle.main.url(forResource: "VelaGamePad", withExtension: "bundle") ??
-                Bundle(for: GamePhones.self).url(forResource: "VelaGamePad", withExtension: "bundle"),
-              let bundle = Bundle(url: bundleURL) else { return nil }
+        guard let address = Self.lanAddress(), let minimum = hints["firstSlot"] as? Int, (2...16).contains(minimum),
+              let maximum = hints["lastSlot"] as? Int, (minimum...16).contains(maximum),
+              let files = hints["assets"] as? [String: String], files.count <= 17, files["index.html"] != nil else { return nil }
         var resources: [String: Data] = [:]
-        for file in ["index.html", "pad.js", "pad.css"] {
-            guard let url = bundle.url(forResource: file, withExtension: nil), let data = try? Data(contentsOf: url) else { return nil }
-            resources[file] = data
+        for (name, contents) in files {
+            guard name == "index.html" || name.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(css|js|mjs|json|svg)$"#, options: .regularExpression) != nil,
+                  contents.utf8.count <= 96 * 1024 else { return nil }
+            resources[name] = Data(contents.utf8)
         }
+        guard resources.values.reduce(0, { $0 + $1.count }) <= 384 * 1024 else { return nil }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .init(address), port: .any)
         parameters.requiredInterfaceType = .wifi
         guard let listener = try? NWListener(using: parameters) else { return nil }
         self.listener = listener
         self.address = address
-        self.players = players
-        self.buttons = Set(buttons)
-        self.hints = hints
+        self.minimumSlot = minimum
+        self.maximumSlot = maximum
+        self.configuration = hints["configuration"]
         self.assets = resources
         self.emit = emit
         self.onReady = ready
@@ -87,14 +86,14 @@ final class GamePhones {
 
     func reserve(_ slot: Int, completion: @escaping (String?) -> Void) {
         queue.async {
-            guard !self.stopped, self.listener.port != nil, (2...self.players).contains(slot) else {
+            guard !self.stopped, self.listener.port != nil, (self.minimumSlot...self.maximumSlot).contains(slot) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
             self.remove(slot)
             let pair = Pairing()
             self.slots[slot] = pair
-            let url = "\(self.origin)/pad/\(pair.token)/"
+            let url = "\(self.origin)/companion/\(pair.token)/"
             DispatchQueue.main.async { completion(url) }
         }
     }
@@ -178,7 +177,7 @@ final class GamePhones {
             headers[key] = line[line.index(after: divider)...].trimmingCharacters(in: .whitespaces)
         }
         guard first.count == 3, first[0] == "GET", first[2] == "HTTP/1.1", headers["host"] == authority,
-              first[1].range(of: "^/pad/[A-Za-z0-9_-]{24}(/(index\\.html|pad\\.js|pad\\.css|socket)?)?$", options: .regularExpression) != nil else {
+              first[1].range(of: "^/companion/[A-Za-z0-9_-]{24}(/([A-Za-z0-9][A-Za-z0-9_.-]{0,70})?)?$", options: .regularExpression) != nil else {
             reply(client, "404 Not Found")
             return false
         }
@@ -188,14 +187,16 @@ final class GamePhones {
             reply(client, "404 Not Found")
             return false
         }
-        if first[1] == "/pad/\(token)" {
-            reply(client, "307 Temporary Redirect", extra: "Location: /pad/\(token)/\r\n")
+        if first[1] == "/companion/\(token)" {
+            reply(client, "307 Temporary Redirect", extra: "Location: /companion/\(token)/\r\n")
             return false
         }
         let name = parts.count == 3 ? String(parts[2]) : "index.html"
         if name != "socket" {
             guard let body = assets[name] else { reply(client, "404 Not Found"); return false }
-            let type = name == "index.html" ? "text/html" : name == "pad.js" ? "text/javascript" : "text/css"
+            let extensionName = name.split(separator: ".").last.map(String.init) ?? ""
+            let types = ["html": "text/html", "js": "text/javascript", "mjs": "text/javascript", "css": "text/css", "svg": "image/svg+xml"]
+            let type = types[extensionName] ?? "application/json"
             reply(client, "200 OK", body: body, extra: "Content-Type: \(type); charset=utf-8\r\n")
             return false
         }
@@ -213,7 +214,9 @@ final class GamePhones {
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
         client.connection.send(content: Data(response.utf8), completion: .idempotent)
-        let joined = (try? JSONSerialization.data(withJSONObject: ["type": "joined", "slot": slot, "controller": hints])) ?? Data()
+        var greeting: [String: Any] = ["type": "joined", "slot": slot]
+        if let configuration { greeting["configuration"] = configuration }
+        let joined = (try? JSONSerialization.data(withJSONObject: greeting)) ?? Data()
         frame(client, 1, joined)
         sendInput(["type": "joined", "slot": slot])
         return messages(client)
@@ -278,10 +281,10 @@ final class GamePhones {
               number.doubleValue == Double(number.int64Value), number.int64Value > pair.sequence,
               number.int64Value <= 9_007_199_254_740_991 else { return true }
         let seq = number.int64Value
-        if json["type"] as? String == "button", let button = json["button"] as? String, buttons.contains(button),
+        if json["type"] as? String == "button", let button = json["button"] as? String, !button.isEmpty, button.count <= 64,
            let down = json["down"] as? NSNumber, CFGetTypeID(down) == CFBooleanGetTypeID() {
             sendInput(["slot": slot, "seq": seq, "type": "button", "button": button, "down": down.boolValue])
-        } else if json["type"] as? String == "axis", hints["analog"] as? Bool == true,
+        } else if json["type"] as? String == "axis",
                   let axis = json["axis"] as? String, ["lx", "ly", "rx", "ry"].contains(axis),
                   let amount = json["value"] as? NSNumber, CFGetTypeID(amount) != CFBooleanGetTypeID(),
                   (-1...1).contains(amount.doubleValue) {

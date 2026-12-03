@@ -23,8 +23,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** A per-game LAN listener. Every request is scoped to a short-lived, single-use pairing URL. */
-internal class GamePhoneServer private constructor(
+/** A per-launch LAN listener. Every request is scoped to a short-lived, single-use pairing URL. */
+internal class CompanionControllerServer private constructor(
   private val socket: ServerSocket,
   private val assets: Map<String, ByteArray>,
   private val hints: JSONObject,
@@ -37,11 +37,11 @@ internal class GamePhoneServer private constructor(
   private val workers = ThreadPoolExecutor(0, 8, 15, TimeUnit.SECONDS, SynchronousQueue())
   private val authority = "${socket.inetAddress.hostAddress}:${socket.localPort}"
   private val origin = "http://$authority"
-  private val maximumSlot = hints.optInt("players").coerceIn(1, 4)
-  private val buttons = hints.optJSONArray("buttons")?.let { names -> (0 until names.length()).map(names::optString).toSet() }.orEmpty()
+  private val minimumSlot = hints.getInt("firstSlot")
+  private val maximumSlot = hints.getInt("lastSlot")
 
   init {
-    thread(name = "Vela game controller listener", isDaemon = true) {
+    thread(name = "Vela companion controller listener", isDaemon = true) {
       while (!socket.isClosed) {
         val client = try { socket.accept() } catch (_: Exception) { break }
         clients.add(client)
@@ -60,16 +60,16 @@ internal class GamePhoneServer private constructor(
 
   @Synchronized
   fun reserve(slot: Int): String? {
-    if (slot !in 2..maximumSlot || socket.isClosed) return null
+    if (slot !in minimumSlot..maximumSlot || socket.isClosed) return null
     revoke(slot)
     val token = Base64.encodeToString(ByteArray(18).also(random::nextBytes), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     slots[slot] = Pairing(token, SystemClock.elapsedRealtime() + 120_000)
-    return "$origin/pad/$token/"
+    return "$origin/companion/$token/"
   }
 
   @Synchronized
   fun revoke(slot: Int) {
-    if (slot !in 2..maximumSlot) return
+    if (slot !in minimumSlot..maximumSlot) return
     slots.remove(slot)?.player?.let {
       runCatching { it.close() }
       event("left", slot)
@@ -117,21 +117,23 @@ internal class GamePhoneServer private constructor(
       }
     }
     if (!ended || headers["host"] != authority) return reply(to, "400 Bad Request")
-    val path = Regex("^/pad/([A-Za-z0-9_-]{24})(?:/(index\\.html|pad\\.js|pad\\.css|socket)?)?$").matchEntire(request[1])
+    val path = Regex("^/companion/([A-Za-z0-9_-]{24})(?:/([A-Za-z0-9][A-Za-z0-9_.-]{0,70})?)?$").matchEntire(request[1])
       ?: return reply(to, "404 Not Found")
     val token = path.groupValues[1]
     val entry = synchronized(this) {
       slots.entries.firstOrNull { (_, pair) -> pair.token == token && pair.expires > SystemClock.elapsedRealtime() }
         ?.let { it.key to it.value }
     } ?: return reply(to, "404 Not Found")
-    if (!request[1].startsWith("/pad/$token/")) return reply(to, "307 Temporary Redirect", extra = "Location: /pad/$token/\r\n")
+    if (!request[1].startsWith("/companion/$token/")) return reply(to, "307 Temporary Redirect", extra = "Location: /companion/$token/\r\n")
     val resource = path.groupValues[2].ifEmpty { "index.html" }
     if (resource != "socket") {
       val bytes = assets[resource] ?: return reply(to, "404 Not Found")
-      val type = when (resource) {
-        "index.html" -> "text/html; charset=utf-8"
-        "pad.js" -> "text/javascript; charset=utf-8"
-        else -> "text/css; charset=utf-8"
+      val type = when (resource.substringAfterLast('.')) {
+        "html" -> "text/html; charset=utf-8"
+        "js", "mjs" -> "text/javascript; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        "svg" -> "image/svg+xml"
+        else -> "application/json"
       }
       return reply(to, "200 OK", bytes, "Content-Type: $type\r\n")
     }
@@ -157,7 +159,7 @@ internal class GamePhoneServer private constructor(
         if (slots[slot] !== pairing) return
         event("joined", slot)
       }
-      val joined = JSONObject().put("type", "joined").put("slot", slot).put("controller", hints).toString().toByteArray()
+      val joined = JSONObject().put("type", "joined").put("slot", slot).put("configuration", hints.opt("configuration")).toString().toByteArray()
       frame(to, 1, joined)
       client.soTimeout = 20_000
       receive(slot, pairing, from, to)
@@ -259,10 +261,10 @@ internal class GamePhoneServer private constructor(
     if (type == "button") {
       val button = message.optString("button")
       val down = message.opt("down") as? Boolean ?: return null
-      if (button !in buttons) return null
+      if (button.isEmpty() || button.length > 64) return null
       return result.put("button", button).put("down", down)
     }
-    if (type == "axis" && hints.optBoolean("analog")) {
+    if (type == "axis") {
       val axis = message.optString("axis")
       val value = (message.opt("value") as? Number)?.toDouble() ?: return null
       if (axis !in axes || value !in -1.0..1.0) return null
@@ -272,8 +274,9 @@ internal class GamePhoneServer private constructor(
   }
 
   companion object {
+    private val filename = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\\.(css|js|mjs|json|svg)")
     private val axes = setOf("lx", "ly", "rx", "ry")
-    fun open(context: Context, hints: JSONObject, input: (JSONObject) -> Unit): GamePhoneServer? {
+    fun open(context: Context, hints: JSONObject, input: (JSONObject) -> Unit): CompanionControllerServer? {
       val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
       val network = manager.activeNetwork ?: return null
       val capabilities = manager.getNetworkCapabilities(network) ?: return null
@@ -281,15 +284,23 @@ internal class GamePhoneServer private constructor(
         !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return null
       val address = manager.getLinkProperties(network)?.linkAddresses?.map { it.address }
         ?.filterIsInstance<Inet4Address>()?.firstOrNull { it.isSiteLocalAddress || it.isLinkLocalAddress } ?: return null
-      val assets = try {
-        listOf("index.html", "pad.js", "pad.css").associateWith { name ->
-          context.assets.open("vela-game-pad/$name").use { it.readBytes() }
-        }
-      } catch (_: Exception) { return null }
+      val first = hints.optInt("firstSlot")
+      val last = hints.optInt("lastSlot")
+      if (first !in 2..16 || last !in first..16) return null
+      val supplied = hints.optJSONObject("assets") ?: return null
+      val assets = mutableMapOf<String, ByteArray>()
+      for (name in supplied.keys()) {
+        if (name != "index.html" && !filename.matches(name)) return null
+        val text = supplied.opt(name) as? String ?: return null
+        val data = text.toByteArray()
+        if (data.size > 96 * 1024 || assets.size >= 17) return null
+        assets[name] = data
+      }
+      if ("index.html" !in assets || assets.values.sumOf { it.size } > 384 * 1024) return null
       val socket = ServerSocket()
       return try {
         socket.bind(InetSocketAddress(address, 0), 8)
-        GamePhoneServer(socket, assets, hints, input)
+        CompanionControllerServer(socket, assets, hints, input)
       } catch (_: Exception) {
         socket.close()
         null

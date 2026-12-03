@@ -5,7 +5,7 @@ import { getRandomValues } from 'expo-crypto';
 import Constants from 'expo-constants';
 import { Dimensions, Platform } from 'react-native';
 import { platformEmbedsTrailers, type VelaPlatform } from '@vela/core';
-import { canEmbed, canPlayGames, VelaPlayer, velaDownloads } from '@vela/player';
+import { canEmbed, canLaunchPluginApp, VelaPlayer, velaDownloads } from '@vela/player';
 import { config, DEVELOPMENT_SERVER } from './config';
 import { secrets } from './secrets';
 
@@ -55,7 +55,7 @@ export function platform(): VelaPlatform {
     media: VelaPlayer.capabilities(),
     audio: VelaPlayer.audioCapabilities(),
     downloads: velaDownloads,
-    gamePlayback: canPlayGames(),
+    clientLaunch: canLaunchPluginApp(),
     trailerEmbed: platformEmbedsTrailers({ os: Platform.OS, isTV: Platform.isTV }) && canEmbed(),
     mock: config.mock,
     artWidth: screenArtWidth(),
@@ -74,5 +74,5 @@ export function discInputCapabilities() {
   return { pointer: !Platform.isTV, touch: !Platform.isTV };
 }
 
-/** The embedding origin for the authenticated launch request. Native game views have no parent page. */
-export function gameParentOrigin(): string | undefined { return undefined; }
+/** The embedding origin for the authenticated launch request. Native interactive views have no parent page. */
+export function clientLaunchParentOrigin(): string | undefined { return undefined; }

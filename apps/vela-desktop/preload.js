@@ -24,13 +24,13 @@ function start(shell) {
     window.dispatchEvent(new Event('vela:fullscreen'));
   });
 
-  contextBridge.exposeInMainWorld('__VELA_GAME_PADS__', {
+  contextBridge.exposeInMainWorld('__VELA_COMPANION_CONTROLLERS__', {
     canListen: true,
-    call: (method, slot, hints) => ipcRenderer.invoke('vela:game-phones', method, slot, hints),
+    call: (method, slot, hints) => ipcRenderer.invoke('vela:companion-controllers', method, slot, hints),
     subscribe: listener => {
       const receive = (_event, input) => listener(input);
-      ipcRenderer.on('vela:game-phones-input', receive);
-      return () => ipcRenderer.removeListener('vela:game-phones-input', receive);
+      ipcRenderer.on('vela:companion-controllers-input', receive);
+      return () => ipcRenderer.removeListener('vela:companion-controllers-input', receive);
     },
   });
 

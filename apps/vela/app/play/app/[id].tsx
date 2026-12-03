@@ -2,57 +2,70 @@ import { useLocalSearchParams, useNavigation, usePreventRemove } from 'expo-rout
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { VelaError, type GameLaunch } from '@vela/core';
-import { canPlayGames, VelaEmbedView } from '@vela/player';
-import { GamePairingCode } from '@vela/skin';
+import { VelaError, type ClientLaunch, type ClientLaunchAction } from '@vela/core';
+import { canLaunchPluginApp, canListenForCompanions, VelaEmbedView } from '@vela/player';
+import { CompanionPairingCode } from '@vela/skin';
 import { quietPlayback } from '@vela/skin/src/quiet-playback';
 import { useScreenAwake } from '@vela/skin/src/widgets/player/wake-lock';
-import { gameParentOrigin } from '../../../src/data/platform';
-import { useGamePhones } from '../../../src/game/phones';
+import { clientLaunchParentOrigin } from '../../../src/data/platform';
+import { readCompanionBundle, useCompanions } from '../../../src/interactive/companions';
 import { router } from '../../../src/router';
 import { useVela } from '../../../src/vela';
 
-const protocol = 'ether.games';
-type Command = 'init' | 'pause' | 'resume' | 'captureState' | 'loadState' | 'renew' | 'quit' | 'reserveController' | 'revokeController';
+const protocol = 'ether.clientLaunch';
+type Command = 'init' | 'pause' | 'resume' | 'invoke' | 'renew' | 'quit' | 'reserveController' | 'revokeController';
 type Pending = {
   id: string;
   type: Command;
-  payload?: { overwrite?: boolean; slot?: number; background?: boolean };
+  payload?: { actionId?: string; value?: number; confirmationToken?: string; slot?: number; background?: boolean };
   after?: () => void;
 };
 
-export default function Game() {
+export default function PluginApp() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  return <GameSurface key={id} id={id} />;
+  return <InteractiveAppSurface key={id} id={id} />;
 }
 
-function GameSurface({ id }: { id: string }) {
+function InteractiveAppSurface({ id }: { id: string }) {
   const { store } = useVela();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [launch, setLaunch] = useState<GameLaunch>();
+  const [launch, setLaunch] = useState<ClientLaunch>();
   const [revision, setRevision] = useState(0);
   const [command, setCommand] = useState<string>();
   const [awaitingStart, setAwaitingStart] = useState(false);
   const [ready, setReady] = useState(false);
   const [paused, setPaused] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [suspended, setSuspended] = useState(AppState.currentState === 'background' || AppState.currentState === 'inactive');
+  const visibilityState = useRef(suspended);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
-  const [conflict, setConflict] = useState<Pending>();
+  const [confirmation, setConfirmation] = useState<{ request: Pending; label: string; token: string }>();
   const [pairing, setPairing] = useState(false);
-  const { slots, clear: clearPhone, reset: resetPhones, message: phoneMessage } = useGamePhones();
-  const [slot, setSlot] = useState(1);
+  const { slots, clear: clearCompanion, reset: resetCompanions, message: companionMessage } = useCompanions();
+  const [parameters, setParameters] = useState<Record<string, number>>({});
+  const [companionBundle, setCompanionBundle] = useState<string>();
+  const [loadingCompanion, setLoadingCompanion] = useState(false);
+  useEffect(() => {
+    if (!pairing || !launch?.companion || !canListenForCompanions()) return;
+    const request = new AbortController();
+    setLoadingCompanion(true);
+    void readCompanionBundle(current.current?.companion ?? launch.companion, request.signal).then(bundle => { if (!request.signal.aborted) setCompanionBundle(bundle); }, () => {
+      if (!request.signal.aborted) setCompanionBundle(undefined);
+    }).finally(() => { if (!request.signal.aborted) setLoadingCompanion(false); });
+    return () => { request.abort(); setLoadingCompanion(false); };
+  }, [launch, pairing]);
   const sequence = useRef(0);
   const pending = useRef<Pending | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const exit = useRef<(() => void) | undefined>(undefined);
-  const current = useRef<GameLaunch | undefined>(undefined);
+  const current = useRef<ClientLaunch | undefined>(undefined);
   const didInit = useRef(false);
   const nonce = useMemo(() => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''), [revision]);
   const pauseInBackground = useRef(false);
-  const parentOrigin = gameParentOrigin();
+  const parentOrigin = clientLaunchParentOrigin();
 
   const clear = useCallback(() => {
     clearTimeout(timer.current);
@@ -61,7 +74,7 @@ function GameSurface({ id }: { id: string }) {
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const send = useCallback((type: Command, payload?: Pending['payload'] | GameLaunch | { muted: boolean }, after?: () => void) => {
+  const send = useCallback((type: Command, payload?: unknown, after?: () => void) => {
     if (pending.current) return false;
     const id = String(++sequence.current);
     pending.current = { id, type, payload: payload as Pending['payload'], after };
@@ -70,21 +83,21 @@ function GameSurface({ id }: { id: string }) {
     timer.current = setTimeout(() => {
       clear();
       if (type === 'init') setFailed(true);
-      setMessage('The game did not respond.');
+      setMessage('The app did not respond.');
       setMenu(true);
     }, type === 'init' ? 90_000 : 15_000);
     return true;
   }, [clear, nonce]);
 
   useEffect(() => {
-    if (!canPlayGames()) {
+    if (!canLaunchPluginApp()) {
       setFailed(true);
-      setMessage('Game playback is unavailable on this device.');
+      setMessage('Interactive apps are unavailable on this device.');
       return;
     }
     if (!id) {
       setFailed(true);
-      setMessage('Game unavailable.');
+      setMessage('App unavailable.');
       return;
     }
     const controller = new AbortController();
@@ -96,28 +109,29 @@ function GameSurface({ id }: { id: string }) {
         // Deep links go through the same capability and title checks as the Play button.
         await store.catalogue.title(id, false, signal);
         const detail = store.getState().titles[id]?.value;
-        if (detail?.title[0]?.videoRole !== 'game' || !detail.canPlay) throw new Error('Game unavailable');
-        const descriptor = await store.catalogue.launchGame(id, parentOrigin, signal);
+        if (detail?.playTarget !== `${id}|app` || !detail.canPlay) throw new Error('App unavailable');
+        const descriptor = await store.catalogue.launchClientApp(id, parentOrigin, signal);
         if (signal.aborted) return;
         didInit.current = false;
         current.current = descriptor;
-        setSlot(descriptor.saves.firstSlot);
+        setParameters({});
+        setCompanionBundle(undefined);
         setLaunch(descriptor);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => {
           setFailed(true);
-          setMessage('The game player did not open.');
+          setMessage('The app player did not open.');
         }, 20_000);
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof VelaError && error.status === 503 && error.detail.code === 'preparing' && attempts++ < 30) {
-          setMessage('Preparing the game player…');
+          setMessage('Preparing the app…');
           const seconds = Number(error.retryAfter) || 2;
           retry = setTimeout(start, 1000 * Math.min(10, Math.max(1, seconds)));
           return;
         }
         setFailed(true);
-        setMessage('This game could not be started.');
+        setMessage('This app could not be started.');
       }
     };
     void start();
@@ -129,7 +143,7 @@ function GameSurface({ id }: { id: string }) {
     if (!ready || !launch) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const plan = (descriptor: GameLaunch) => {
+    const plan = (descriptor: ClientLaunch) => {
       timer = setTimeout(renew, Math.max(1000, Date.parse(descriptor.expiresAt) - Date.now() - 60_000));
     };
     async function renew() {
@@ -138,9 +152,9 @@ function GameSurface({ id }: { id: string }) {
         return;
       }
       try {
-        const renewed = await store.catalogue.launchGame(id, parentOrigin, controller.signal);
+        const renewed = await store.catalogue.launchClientApp(id, parentOrigin, controller.signal);
         if (controller.signal.aborted) return;
-        if (send('renew', renewed, () => { current.current = renewed; plan(renewed); })) return;
+        if (send('renew', renewed.payload, () => { current.current = renewed; plan(renewed); })) return;
       } catch {
         if (controller.signal.aborted) return;
       }
@@ -159,17 +173,14 @@ function GameSurface({ id }: { id: string }) {
       return;
     }
     if (reply.nonce !== nonce) return;
-    if (reply.type === 'menu') {
-      setMenu(open => !open);
-      return;
-    }
-    if (current.current && phoneMessage(reply.type, reply.payload, current.current)) return;
+    if (current.current && companionMessage(reply.type, reply.payload, current.current)) return;
     if (reply.type === 'startRequired' && pending.current?.type === 'init') {
       clearTimeout(timer.current);
       setAwaitingStart(true);
       return;
     }
     if (reply.type === 'ready') {
+      if (visibilityState.current) pauseInBackground.current = true;
       setAwaitingStart(false);
       setReady(true);
       setMessage('');
@@ -179,27 +190,26 @@ function GameSurface({ id }: { id: string }) {
     if (reply.type === 'error' && (request?.id === reply.id || reply.id === undefined)) {
       if (request?.id === reply.id) clear();
       if (request?.type === 'init') setFailed(true);
-      if (reply.payload?.code === 'save_conflict') {
-        const key = reply.payload.key;
-        if (key === 'sram') setConflict(request?.type === 'quit' ? request : { id: '', type: 'pause' });
-        else if (request?.type === 'captureState') setConflict(request);
-        setPaused(true);
-        setMessage('Another device updated this save. Your local copy is still open.');
-      } else {
-        setMessage(request?.type === 'loadState' ? 'Could not load this state.' : 'The game operation failed.');
+      const option = reply.payload?.confirmation;
+      if (request && request.id === reply.id && typeof option?.label === 'string' && option.label.length <= 160 &&
+          typeof option.token === 'string' && option.token.length > 0 && option.token.length <= 512) {
+        setConfirmation({ request, label: option.label, token: option.token });
       }
+      setMessage(typeof reply.payload?.message === 'string' ? reply.payload.message.slice(0, 400) : 'The operation failed.');
       setMenu(true);
       return;
     }
     if (reply.type !== 'ack' || !request || reply.id !== request.id) return;
     clear();
     if (request.type === 'pause' || request.type === 'resume') setPaused(request.type === 'pause');
-    if (request.type === 'captureState') setMessage('State saved.');
-    if (request.type === 'loadState') setMessage('State loaded.');
-    if (request.type === 'revokeController' && request.payload?.slot) clearPhone(request.payload.slot);
-    if (request.payload?.overwrite) setConflict(undefined);
+    if (request.type === 'invoke') {
+      const action = current.current?.menuActions?.find(item => item.id === request.payload?.actionId);
+      setMessage(action?.successLabel ?? '');
+    }
+    if (request.type === 'revokeController' && request.payload?.slot) clearCompanion(request.payload.slot);
+    if (request.payload?.confirmationToken) setConfirmation(undefined);
     request.after?.();
-  }, [clear, clearPhone, nonce, phoneMessage, send]);
+  }, [clear, clearCompanion, nonce, companionMessage, send]);
 
   const back = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -213,13 +223,16 @@ function GameSurface({ id }: { id: string }) {
       setLaunch(undefined);
     };
     if (!ready) { close(); return; }
-    if (conflict) {
+    if (confirmation) {
       setMenu(true);
       return;
     }
     if (!send('quit', undefined, close)) setMenu(true);
-  }, [conflict, launch, ready, send]);
-  usePreventRemove(!!launch, ({ data }) => finish(() => navigation.dispatch(data.action)));
+  }, [confirmation, launch, ready, send]);
+  usePreventRemove(!!launch, ({ data }) => {
+    if (ready && !menu) { setMenu(true); return; }
+    finish(() => navigation.dispatch(data.action));
+  });
   useEffect(() => {
     if (launch || !exit.current) return;
     const navigate = exit.current;
@@ -227,17 +240,25 @@ function GameSurface({ id }: { id: string }) {
     navigate();
   }, [launch]);
   useEffect(() => {
-    if (!ready) return;
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'background' || state === 'inactive') {
+    const visibility = (hidden: boolean) => {
+      if (visibilityState.current === hidden) return;
+      visibilityState.current = hidden;
+      setSuspended(hidden);
+      if (hidden && ready) {
         pauseInBackground.current = !send('pause', { background: true });
         setMenu(true);
         setPairing(false);
-        resetPhones();
+        resetCompanions();
       }
-    });
-    return () => subscription.remove();
-  }, [ready, resetPhones, send]);
+    };
+    const subscription = AppState.addEventListener('change', state => visibility(state === 'background' || state === 'inactive'));
+    const browserVisibility = () => visibility(document.hidden);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', browserVisibility);
+    return () => {
+      subscription.remove();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', browserVisibility);
+    };
+  }, [ready, resetCompanions, send]);
   useEffect(() => {
     if (ready && !busy && pauseInBackground.current && send('pause', { background: true })) pauseInBackground.current = false;
   }, [busy, ready, send]);
@@ -250,46 +271,59 @@ function GameSurface({ id }: { id: string }) {
     setMessage('');
     current.current = undefined;
     setLaunch(undefined);
+    setConfirmation(undefined);
+    setCompanionBundle(undefined);
     setRevision(value => value + 1);
   };
-  const changeSlot = (descriptor: GameLaunch) => setSlot(value => value < descriptor.saves.lastSlot ? value + 1 : descriptor.saves.firstSlot);
+  const actions = launch?.menuActions ?? [];
+  const parameterKey = (parameter: NonNullable<ClientLaunchAction['parameter']>) =>
+    JSON.stringify([parameter.label, parameter.min, parameter.max, parameter.default]);
+  const actionParameters = new Map(actions.flatMap(action => action.parameter ? [[parameterKey(action.parameter), action.parameter] as const] : []));
+  const companion = launch?.companion;
 
   return (
-    <View style={styles.root} testID="game-surface">
+    <View style={styles.root} testID="interactive-surface">
       {launch && !failed && (
-        <VelaEmbedView game playerUrl={launch.runtime.playerUrl} page="" pageOrigin=""
-          handshake="" command={command} controllerHints={JSON.stringify(launch.controller)} onMessage={receive}
-          onFailure={() => { clear(); setReady(false); setAwaitingStart(false); setFailed(true); setMessage('The game player closed.'); }}
-          accessibilityLabel="Game display" style={StyleSheet.absoluteFill} testID="game-display" />
+        <VelaEmbedView interactive playerUrl={launch.playerUrl} page="" pageOrigin=""
+          handshake="" command={command} companionBundle={companionBundle} onMessage={receive}
+          inputActive={ready && !paused && !menu && !suspended} suspended={suspended}
+          onMenuRequest={() => { if (ready) setMenu(open => !open); }}
+          onFailure={() => { clear(); setReady(false); setAwaitingStart(false); setFailed(true); setMessage('The app player closed.'); }}
+          accessibilityLabel="Interactive app" style={StyleSheet.absoluteFill} testID="interactive-display" />
       )}
       <View style={[styles.controls, { paddingTop: insets.top + 12, paddingRight: insets.right + 12 }]}>
-        {ready && <Button label="Game menu" onPress={() => setMenu(open => !open)} preferred={!menu} />}
+        {ready && <Button label="App menu" onPress={() => setMenu(open => !open)} preferred={!menu} />}
         {!ready && <Button label="Back" onPress={() => finish(back)} preferred />}
-        {failed && canPlayGames() && <Button label="Retry" onPress={retry} />}
+        {failed && canLaunchPluginApp() && <Button label="Retry" onPress={retry} />}
       </View>
       {((!ready && !awaitingStart) || menu) && (
         <View style={styles.panel}>
-          {message ? <Text accessibilityRole="text" style={styles.text} testID="game-status">{message}</Text>
-            : !ready && <Text style={styles.text} testID="game-status">Opening game…</Text>}
+          {message ? <Text accessibilityRole="text" style={styles.text} testID="interactive-status">{message}</Text>
+            : !ready && <Text style={styles.text} testID="interactive-status">Opening app…</Text>}
           {ready && launch && <>
             <Button label={paused ? 'Resume' : 'Pause'} disabled={busy} onPress={() => send(paused ? 'resume' : 'pause')} preferred />
-            <Button label={`Save slot ${slot}`} disabled={busy} onPress={() => changeSlot(launch)} />
-            <Button label="Save state" disabled={busy} onPress={() => send('captureState', { slot })} />
-            <Button label="Load state" disabled={busy} onPress={() => send('loadState', { slot })} />
-            {conflict && <Button label="Overwrite remote save" disabled={busy}
-              onPress={() => send(conflict.type, { ...conflict.payload, overwrite: true }, conflict.after)} />}
-            {launch.controller.players > 1 && <Button label={pairing ? 'Hide phone controllers' : 'Phone controllers'}
+            {[...actionParameters].map(([key, parameter]) => {
+              const value = parameters[key] ?? parameter.default;
+              return <Button key={key} label={`${parameter.label} ${value}`} disabled={busy}
+                onPress={() => setParameters(previous => ({ ...previous, [key]: value < parameter.max ? value + 1 : parameter.min }))} />;
+            })}
+            {actions.map(action => <Button key={action.id} label={action.label} disabled={busy}
+              onPress={() => send('invoke', { actionId: action.id, value: action.parameter
+                ? parameters[parameterKey(action.parameter)] ?? action.parameter.default : undefined })} />)}
+            {confirmation && <Button label={confirmation.label} disabled={busy}
+              onPress={() => send(confirmation.request.type, { ...confirmation.request.payload, confirmationToken: confirmation.token }, confirmation.request.after)} />}
+            {companion && <Button label={pairing ? 'Hide companions' : 'Companions'}
               onPress={() => setPairing(open => !open)} />}
-            {pairing && Array.from({ length: launch.controller.players - 1 }, (_, index) => index + 2).map(player => {
+            {pairing && companion && Array.from({ length: companion.lastSlot - companion.firstSlot + 1 }, (_, index) => companion.firstSlot + index).map(player => {
               const controller = slots[player];
               return <View key={player} style={styles.controller}>
-                <Text style={styles.text}>{`Player ${player}: ${controller?.joined ? 'Connected' : controller?.url ? 'Waiting' : 'Free'}`}</Text>
-                {controller?.url && <GamePairingCode url={controller.url} />}
-                <Button label={controller?.joined || controller?.url ? `Remove player ${player}` : `Pair player ${player}`}
-                  disabled={busy} onPress={() => send(controller?.joined || controller?.url ? 'revokeController' : 'reserveController', { slot: player })} />
+                <Text style={styles.text}>{`Companion ${player}: ${controller?.joined ? 'Connected' : controller?.url ? 'Waiting' : 'Free'}`}</Text>
+                {controller?.url && <CompanionPairingCode url={controller.url} />}
+                <Button label={controller?.joined || controller?.url ? `Remove companion ${player}` : `Pair companion ${player}`}
+                  disabled={busy || loadingCompanion} onPress={() => send(controller?.joined || controller?.url ? 'revokeController' : 'reserveController', { slot: player })} />
               </View>;
             })}
-            <Button label="Quit game" disabled={busy} onPress={() => finish(back)} />
+            <Button label="Quit app" disabled={busy} onPress={() => finish(back)} />
           </>}
         </View>
       )}

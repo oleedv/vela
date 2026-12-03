@@ -1,4 +1,4 @@
-import { parseGameLaunch } from '../../game-launch';
+import { parseClientLaunch } from '../../client-launch';
 import { decadeValues, facetPage, yearValues, selectedYears, yearRange, yearRangeFacet } from '../library-facets';
 import { etherCatalogueFacets, etherCatalogueFacetValues } from './facets';
 import type * as V from '../../wire';
@@ -676,10 +676,10 @@ export class EtherAdapter implements ServerAdapter, DiscMenus, PasswordSignIn, W
     return this.http.request<V.ChildrenPage>('GET', `/titles/${segment(id)}/children${query({ role: role || undefined, level, cursor, limit: limit === undefined ? undefined : String(limit) })}`, undefined, { ...CACHED, signal });
   }
 
-  async launchGame(id: string, parentOrigin?: string, signal?: AbortSignal): Promise<V.GameLaunch> {
+  async launchClientApp(id: string, parentOrigin?: string, signal?: AbortSignal): Promise<V.ClientLaunch> {
     const request = parentOrigin ? { parentOrigin } : {};
     const result = await this.http.request<unknown>('POST', `/titles/${segment(id)}/launch`, request, { signal });
-    return parseGameLaunch(result, this.origin, id);
+    return parseClientLaunch(result, this.origin, id);
   }
 
   openReading(id: string, request: V.ReadingRequest) {

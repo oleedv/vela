@@ -1,13 +1,13 @@
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GameLaunch, Library, Title } from '../packages/protocol/types';
+import type { ClientLaunch, Library, Title } from '../packages/protocol/types';
 
 export const gameTitle: Title = {
   id: 'mock-blue-screen', kind: 'movie', name: 'Blue Screen',
   summary: 'A small NES homebrew cartridge that paints a blue screen and writes battery-backed RAM.',
   genres: ['Homebrew'], artwork: [], media: { class: 'video', role: 'game' },
-  libraryId: 'mock-games', level: 'game',
+  libraryId: 'mock-games', level: 'game', clientLaunch: { version: 1 },
   presentation: { cardShape: 'landscape', viewerActions: ['favorite'], detailFacts: [{ field: 'players', label: 'Players', value: '2' }] },
 };
 export const gameSystem: Title = {
@@ -30,9 +30,24 @@ const sharedAssets = ['loader.js', 'emulator.min.js', 'emulator.min.css', 'versi
 const archiveUrl = 'https://github.com/EmulatorJS/EmulatorJS/releases/download/v4.2.3/4.2.3.7z';
 const digest = '07d451bc06fa3ad04ab30d9b94eb63ac34ad0babee52d60357b002bde8f3850b';
 const type = 'application/octet-stream';
-const tickets = new Map<string, { launch: GameLaunch; viewer: string; parentOrigin: string }>();
+const tickets = new Map<string, { launch: ReturnType<typeof fixturePayload>; viewer: string; parentOrigin: string }>();
 const saves = new Map<string, { bytes: ArrayBuffer; etag: string }>();
-const runtime = new URL('../modules/vela-player/game/runtime.mjs', import.meta.url);
+const packagePath = process.env.VELA_MOCK_GAMES_PLUGIN;
+const scripts = new Map<string, Promise<ArrayBuffer>>();
+async function playerScript(name: string): Promise<ArrayBuffer> {
+  let loaded = scripts.get(name);
+  if (!loaded) {
+    loaded = (async () => {
+      if (!packagePath) throw new Error('Set VELA_MOCK_GAMES_PLUGIN to a verified Ether Games package');
+      const proc = Bun.spawn(['unzip', '-p', packagePath, 'assets/' + name], { stdout: 'pipe' });
+      const bytes = await new Response(proc.stdout).arrayBuffer();
+      if (await proc.exited || bytes.byteLength === 0) throw new Error('Games player asset unavailable');
+      return bytes;
+    })();
+    scripts.set(name, loaded);
+  }
+  return loaded;
+}
 let assetRoot: Promise<string> | undefined;
 
 /** Original NES NROM fixture: wait for the PPU, paint one color, then write $42 to battery RAM. */
@@ -78,19 +93,29 @@ async function prepareAssets() {
   }
 }
 
-export function mockGameLaunch(origin: string, viewer: string, parentOrigin: string): Response {
-  const ticket = crypto.randomUUID();
-  const base = origin + '/vela/v0/launch/' + ticket;
-  const launch: GameLaunch = {
-    version: 1, titleId: gameTitle.id, system: 'nes', core: 'fceumm', romUrl: base + '/rom/blue-screen.nes',
+function fixturePayload(base: string) {
+  return {
+    version: 1 as const, titleId: gameTitle.id, system: 'nes', core: 'fceumm', romUrl: base + '/rom/blue-screen.nes',
     bios: [], controller: { players: 2, buttons: ['Up', 'Down', 'Left', 'Right', 'A', 'B', 'Start', 'Select'], analog: false, touchscreen: false },
     coreOptions: {}, expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     saves: { sramUrl: base + '/sram', statesUrl: base + '/states', stateUrlTemplate: base + '/states/{slot}',
       firstSlot: 1, lastSlot: 10, maxSramBytes: 2_097_152, maxStateBytes: 33_554_432, compatibilityKey: '4.2.3:fceumm:blue-screen' },
     runtime: { version: '4.2.3', threads: false, playerUrl: base + '/player/', dataUrl: base + '/data/', loaderUrl: base + '/data/loader.js' },
   };
+}
+
+export function mockGameLaunch(origin: string, viewer: string, parentOrigin: string): Response {
+  const ticket = crypto.randomUUID();
+  const launch = fixturePayload(origin + '/vela/v0/launch/' + ticket);
   tickets.set(ticket, { launch, viewer, parentOrigin });
-  return Response.json(launch, { headers: { 'Cache-Control': 'no-store' } });
+  const parameter = { label: 'Save slot', min: 1, max: 10, default: 1 };
+  return Response.json({
+    version: 1, titleId: launch.titleId, expiresAt: launch.expiresAt, playerUrl: launch.runtime.playerUrl, payload: launch,
+    menuActions: [
+      { id: 'save_state', label: 'Save state', successLabel: 'State saved.', parameter },
+      { id: 'load_state', label: 'Load state', successLabel: 'State loaded.', parameter },
+    ],
+  } satisfies ClientLaunch, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export function resetMockGames(): void {
@@ -118,13 +143,13 @@ export async function mockGameResource(req: Request, origin: string): Promise<Re
     const nonce = crypto.randomUUID();
     const csp = `default-src 'none'; script-src 'nonce-${nonce}' ${origin} blob: 'wasm-unsafe-eval'; style-src ${origin} 'unsafe-inline'; connect-src ${origin}/vela/v0/launch/ blob:; worker-src blob:; img-src ${origin} data: blob:; frame-ancestors ${ticket.parentOrigin || "'none'"}`;
     const bootstrap = JSON.stringify(ticket.launch).replace(/</g, '\\u003c');
-    return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="game" style="position:absolute;inset:0"></div><script nonce="${nonce}">window.ETHER_LAUNCH=${bootstrap};window.ETHER_PARENT_ORIGIN=${JSON.stringify(ticket.parentOrigin)}</script><script type="module" src="runtime.mjs"></script>`, {
+    return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="player" style="position:absolute;inset:0"></main><script nonce="${nonce}">window.ETHER_LAUNCH=${bootstrap};window.ETHER_PARENT_ORIGIN=${JSON.stringify(ticket.parentOrigin)}</script><script type="module" src="runtime.mjs"></script>`, {
       headers: { ...hdr, 'Content-Type': 'text/html', 'Content-Security-Policy': csp },
     });
   }
   if (resource === 'player/runtime.mjs' || resource === 'player/controller.mjs') {
-    const script = resource === 'player/runtime.mjs' ? runtime : new URL('./controller.mjs', runtime);
-    return new Response(Bun.file(script), { headers: { ...hdr, 'Content-Type': 'text/javascript' } });
+    const script = resource === 'player/runtime.mjs' ? 'player.mjs' : 'controller.mjs';
+    return new Response(await playerScript(script), { headers: { ...hdr, 'Content-Type': 'text/javascript' } });
   }
   if (resource === 'rom/blue-screen.nes') {
     const bytes = homebrew();

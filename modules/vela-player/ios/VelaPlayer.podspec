@@ -22,7 +22,6 @@ Pod::Spec.new do |s|
   licenses << 'ass/build/licenses/*' if File.exist?(File.join(ass, 'Libass.xcframework'))
   s.resource_bundles = {
     'VelaPlayerLicenses' => licenses,
-    'VelaGamePad' => ['../game/pad/*'],
     'VelaVisualizerAssets' => ['VisualizerAssets/viz-native.js', 'VisualizerAssets/apple-shaders.json']
   }
   s.preserve_paths = 'VisualizerAssets/viz-shaders.metal'

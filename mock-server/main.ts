@@ -26,6 +26,7 @@ import { archivePlan, archiveRange, catchUpFeature, checkTimeshiftCommand, event
 import { admitTile, createGroup, endGroup, initSports, liveEventOnChannel, placeTile, capTileHeight, replanTile, setWatchProgramme, sportsAdmin, sportsEnabled, sportsLogo } from './sports';
 import { screensAdmin, screensApi, screensBootstrap } from './screens';
 import { embedStub, servedExtras, trailerEmbed, trailerEmbedAdmin, trailerEmbedFeature } from './trailer-embed';
+import { counterTitle, launchCounter, mockCounterResource, resetCounter } from './client-launch';
 import { gameLibrary, gameSystem, gameTitle, mockGameLaunch, mockGameResource, resetMockGames } from './games';
 const scaleCount = Number(process.env.VELA_MOCK_GUIDE_SCALE);
 const scaleFixture = scaleCount === 1000 || scaleCount === 10000 ? scaleGuide(scaleCount) : undefined;
@@ -173,6 +174,7 @@ const libraries: V.Library[] = [...videoLibraries.map(library => experiencesEnab
   ...(mediaEnabled ? mediaLibraries.map(({ experience, ...library }) => experiencesEnabled ? { ...library, experience } : library).map(library => levelsEnabled ? library
     : { ...library, tabs: library.tabs?.filter(tab => !(tab.kind === 'recommended' && tab.card)) }) : [])];
 let gamesEnabled = false;
+let counterEnabled = false;
 const isMedia = (libraryId: string) => mediaEnabled && isMediaLibrary(libraryId);
 /** A library's entries; media libraries list the root level, or `level` when a tab names one. */
 const libraryEntries = (id: string, level?: string): V.RowEntry[] => id === gameLibrary.id
@@ -738,6 +740,12 @@ async function api(req: Request, url: URL, body: any): Promise<Response> {
     return json({ capabilities, client: body.client });
   }
   const g = authenticate(req);
+  if (counterEnabled && path === `/titles/${counterTitle.id}` && method === 'GET') {
+    return cached(req, { title: counterTitle, canPlay: false, extras: [], cast: [], chapters: [] } satisfies V.TitleDetail, g.id);
+  }
+  if (counterEnabled && path === `/titles/${counterTitle.id}/launch` && method === 'POST') {
+    return json(launchCounter(origin, body?.parentOrigin ?? ''));
+  }
   if (gamesEnabled && path === `/titles/${gameTitle.id}/launch` && method === 'POST') {
     const parentOrigin = body?.parentOrigin ?? '';
     if (parentOrigin && (parentOrigin !== origin || parentOrigin !== req.headers.get('Origin'))) {
@@ -1559,6 +1567,13 @@ async function api(req: Request, url: URL, body: any): Promise<Response> {
 
 async function dispatch(req: Request): Promise<Response> {
   const url = new URL(req.url);
+  const counter = mockCounterResource(req, origin);
+  if (counter) return counter;
+  if (url.pathname === '/__admin/counter' && ['POST', 'DELETE'].includes(req.method)) {
+    counterEnabled = req.method === 'POST';
+    if (!counterEnabled) resetCounter();
+    return new Response(null, { status: 204 });
+  }
   if (url.pathname.startsWith('/vela/v0/launch/')) return mockGameResource(req, origin);
   if (url.pathname === '/__admin/games' && ['POST', 'DELETE'].includes(req.method) && experiencesEnabled) {
     const enabled = req.method === 'POST';
@@ -1797,7 +1812,7 @@ async function dispatch(req: Request): Promise<Response> {
   if (req.method !== 'POST' && req.method !== 'DELETE' && req.method !== 'PATCH' && req.method !== 'PUT') return api(req, url, undefined);
   let raw: string, body: any; try { raw = await req.text(); if (raw.length > 262144) fail('request', 'body_too_large', 'Body exceeds 256KiB'); if (!raw && req.method === 'DELETE' && /^\/vela\/v0\/disc-sessions\/[^/]+$/.test(url.pathname)) return api(req, url, undefined);
     body = JSON.parse(raw); } catch (e) { if (e instanceof Response) throw e; fail('request', 'invalid_json', 'JSON object required'); }
-  if (url.pathname === `/vela/v0/titles/${gameTitle.id}/launch` && req.method === 'POST') return api(req, url, body);
+  if ([gameTitle.id, counterTitle.id].some(id => url.pathname === `/vela/v0/titles/${id}/launch`) && req.method === 'POST') return api(req, url, body);
   if (url.pathname === '/vela/v0/live/guide/window') {
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail('request', 'invalid_json', 'JSON object required');
     return api(req, url, body);
@@ -1825,7 +1840,7 @@ const server = Bun.serve({ hostname: process.env.VELA_MOCK_HOST ?? '127.0.0.1', 
   if (req.method !== 'OPTIONS' && new URL(req.url).pathname.startsWith('/vela/v0/') && !new URL(req.url).pathname.includes('/artwork/') && Number.isFinite(delay) && delay > 0) await Bun.sleep(Math.min(delay, 30000));
   let response: Response;
   try { response = await dispatch(req); } catch (e) { if (e instanceof Response) response = e; else { console.error(e); response = Response.json({ error: { class: 'transient', code: 'internal', message: 'Internal mock error', retry: { allowed: false } } }, { status: 500 }); } }
-  if (new URL(req.url).pathname.startsWith('/vela/v0/launch/')) return response;
+  if (/^\/vela\/v0\/(launch|pad)\//.test(new URL(req.url).pathname)) return response;
   response.headers.set('Access-Control-Allow-Origin', origin); response.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Vela-Device-Id, X-Vela-Screen-Renderer, X-Vela-Language, X-Vela-Screen-Preview, Idempotency-Key, If-None-Match, Last-Event-ID, Range, Cache-Control, Pragma'); response.headers.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS'); response.headers.set('Access-Control-Expose-Headers', 'ETag, Retry-After, Content-Range, Content-Length, X-Ether-Live-Media-Sequence, X-Ether-Live-Window-Start'); return response;
 } });
 console.log(`Vela mock: ${server.url} — demo / vela`);

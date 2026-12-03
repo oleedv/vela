@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import qrcode from 'qrcode-generator';
 
-export function GamePairingCode({ url }: { url: string }) {
+export function CompanionPairingCode({ url }: { url: string }) {
   const { path, size } = useMemo(() => {
     const code = qrcode(0, 'M');
     code.addData(url);

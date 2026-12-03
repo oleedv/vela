@@ -21,4 +21,4 @@ export { RecapBlock, RecapDailyChart, RecapPeriodChip, RecapRankedSection, Recap
 export { ImportCover, ImportResultView, PlaylistImportBlock, SAMPLE_DEEZER_URL, SAMPLE_M3U, SAMPLE_SPOTIFY_URL, usePlaylistImport, type PlaylistImportBlockProps } from './blocks/import';
 export { DuplicateGroupCard, DuplicatesBlock, DuplicatesCover, useLibraryDuplicates, useTitleRecording, type DuplicatesBlockProps } from './blocks/duplicates';
 
-export { GamePairingCode } from './widgets/game/pairing-code';
+export { CompanionPairingCode } from './widgets/interactive/pairing-code';

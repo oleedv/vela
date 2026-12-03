@@ -26,7 +26,7 @@
     },
     "files": [
       "main.js",
-      "game-phones.js",
+      "companion-controllers.js",
       "preload.js",
       "package.json",
       "build/icon.png",
@@ -41,10 +41,7 @@
       "linux/**/*.js"
     ],
     "extraResources": [
-      {
-        "from": "../../modules/vela-player/game/pad",
-        "to": "vela-game-pad"
-      },
+
       {
         "from": "ui",
         "to": "ui"

@@ -12,16 +12,20 @@ public final class VelaEmbedModule: Module {
         Name("VelaEmbed")
         #if os(iOS)
         View(VelaEmbedView.self) {
-            Events("onEmbedMessage", "onEmbedFailure")
+            Events("onEmbedMessage", "onEmbedFailure", "onMenuRequest")
             Prop("page") { (view: VelaEmbedView, value: String?) in view.page = value ?? "" }
             Prop("pageOrigin") { (view: VelaEmbedView, value: String?) in view.pageOrigin = value ?? "" }
             Prop("frameUrl") { (view: VelaEmbedView, value: String?) in view.frameUrl = value ?? "" }
-            Prop("gameUrl") { (view: VelaEmbedView, value: String?) in view.gameUrl = value ?? "" }
-            Prop("controllerHints") { (view: VelaEmbedView, value: String?) in view.controllerHints = value ?? "" }
+            Prop("interactiveUrl") { (view: VelaEmbedView, value: String?) in view.interactiveUrl = value ?? "" }
+            Prop("companionBundle") { (view: VelaEmbedView, value: String?) in view.companionBundle = value ?? "" }
             Prop("command") { (view: VelaEmbedView, value: String?) in view.command = value ?? "" }
+            Prop("bridgeScript") { (view: VelaEmbedView, value: String?) in view.bridgeScript = value ?? "" }
+            Prop("inputActive") { (view: VelaEmbedView, value: Bool?) in view.inputActive = value ?? false }
+            Prop("suspended") { (view: VelaEmbedView, value: Bool?) in view.suspended = value ?? false }
             OnViewDidUpdateProps { (view: VelaEmbedView) in
                 view.load()
                 view.deliverCommand()
+                view.updateInput()
             }
         }
         #endif
@@ -70,16 +74,21 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     static let handlerName = "velaEmbed"
     let onEmbedMessage = EventDispatcher()
     let onEmbedFailure = EventDispatcher()
+    let onMenuRequest = EventDispatcher()
     var page = ""
     var pageOrigin = ""
     var frameUrl = ""
-    var gameUrl = ""
+    var interactiveUrl = ""
     var command = ""
-    var controllerHints = ""
-    private var gamePad: GamePadInput?
-    private var phones: GamePhones?
+    var companionBundle = ""
+    var bridgeScript = ""
+    var inputActive = false
+    var suspended = false
+    private var gamePad: StandardInputForwarder?
+    private var phones: CompanionControllers?
     private var openingPhones = false
     private var deliveredCommand = ""
+    private var launchNonce = ""
     private lazy var playbackHost = UIKitPlaybackHost(view: self)
     private var loaded: [String]?
     private var host: EmbedFrameRule?
@@ -124,11 +133,12 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func load() {
-        let next = [page, pageOrigin, frameUrl, gameUrl]
+        let next = [page, pageOrigin, frameUrl, interactiveUrl]
         if loaded == next { return }
-        closePhones()
-        if !gameUrl.isEmpty {
-            guard let url = URL(string: gameUrl), let game = EmbedFrameRule(url),
+        closeCompanions()
+        web.configuration.userContentController.removeAllUserScripts()
+        if !interactiveUrl.isEmpty {
+            guard let url = URL(string: interactiveUrl), let game = EmbedFrameRule(url),
                   game.path.range(of: "/vela/v0/launch/[A-Za-z0-9._~-]+/player/$", options: .regularExpression) != nil else {
                 fail("invalid")
                 return
@@ -136,6 +146,12 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
             loaded = next
             player = game
             deliveredCommand = ""
+            launchNonce = ""
+            if !bridgeScript.isEmpty {
+                web.configuration.userContentController.addUserScript(WKUserScript(
+                    source: bridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true
+                ))
+            }
             failed = false
             awaitingHostPage = true
             if web.superview !== self {
@@ -166,31 +182,31 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func deliverCommand() {
-        guard !gameUrl.isEmpty, !command.isEmpty, command != deliveredCommand,
-              let data = try? JSONSerialization.data(withJSONObject: command, options: .fragmentsAllowed),
-              let quoted = String(data: data, encoding: .utf8) else { return }
+        guard !interactiveUrl.isEmpty, !command.isEmpty, command != deliveredCommand else { return }
         deliveredCommand = command
-        let fallback = { [weak self] in self?.web.evaluateJavaScript("window.velaGameCommand?.(\(quoted))") }
-        if !handlePhoneCommand(command, fallback: { _ = fallback() }) { _ = fallback() }
+        let raw = command
+        let fallback = { [weak self] in self?.postToPlayer(raw) }
+        if !handleCompanionCommand(raw, fallback: { fallback() }) { fallback() }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         updateIdleTimer()
         updateGamePad()
-        if window == nil { closePhones() }
+        if window == nil { closeCompanions() }
     }
 
-    private func handlePhoneCommand(_ raw: String, fallback: @escaping () -> Void) -> Bool {
+    private func handleCompanionCommand(_ raw: String, fallback: @escaping () -> Void) -> Bool {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
-              let type = message["type"] as? String else { return false }
+              let type = message["type"] as? String, let nonce = message["nonce"] as? String,
+              nonce.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return false }
+        launchNonce = nonce
         let payload = message["payload"] as? [String: Any]
-        if type == "quit" || (type == "pause" && payload?["background"] as? Bool == true) { closePhones() }
+        if type == "quit" || (type == "pause" && payload?["background"] as? Bool == true) { closeCompanions() }
         guard type == "reserveController" || type == "revokeController", let slot = payload?["slot"] as? Int,
-              let nonce = message["nonce"] as? String, nonce.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
               let id = message["id"] as? String else { return false }
         let send: (String, [String: Any]) -> Void = { [weak self] type, fields in
-            let value = fields.merging(["type": type, "nonce": nonce, "version": 1, "protocol": "ether.games"]) { first, _ in first }
+            let value = fields.merging(["type": type, "nonce": nonce, "version": 1, "protocol": "ether.clientLaunch"]) { first, _ in first }
             if let data = try? JSONSerialization.data(withJSONObject: value), let packet = String(data: data, encoding: .utf8) {
                 self?.onEmbedMessage(["data": packet])
             }
@@ -201,7 +217,7 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
             return true
         }
         guard type == "reserveController" else { return false }
-        let reserve: (GamePhones) -> Void = { server in
+        let reserve: (CompanionControllers) -> Void = { server in
             server.reserve(slot) { url in
                 guard let url else { fallback(); return }
                 send("controllerReserved", ["payload": ["slot": slot, "url": url, "transport": "lan"]])
@@ -210,12 +226,12 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         }
         if let phones, !openingPhones { reserve(phones); return true }
         guard !openingPhones,
-              let hints = (try? JSONSerialization.jsonObject(with: Data(controllerHints.utf8))) as? [String: Any] else { return false }
+              let hints = (try? JSONSerialization.jsonObject(with: Data(companionBundle.utf8))) as? [String: Any] else { return false }
         openingPhones = true
-        phones = GamePhones(hints: hints, ready: { [weak self] ready in
+        phones = CompanionControllers(hints: hints, ready: { [weak self] ready in
             guard let self, self.openingPhones else { return }
             self.openingPhones = false
-            guard ready, let phones = self.phones else { self.closePhones(); fallback(); return }
+            guard ready, let phones = self.phones else { self.closeCompanions(); fallback(); return }
             reserve(phones)
         }, emit: { [weak self] input in
             self?.controller(input)
@@ -225,22 +241,39 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func controller(_ input: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: input),
-              let value = String(data: data, encoding: .utf8),
-              let quoted = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed),
-              let argument = String(data: quoted, encoding: .utf8) else { return }
-        web.evaluateJavaScript("window.velaGameController?.(\(argument))")
+        guard !launchNonce.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: [
+                  "protocol": "ether.clientLaunch", "version": 1, "type": "controllerInput",
+                  "nonce": launchNonce, "payload": input,
+              ]), let message = String(data: data, encoding: .utf8) else { return }
+        postToPlayer(message)
     }
 
-    private func closePhones() {
+    private func postToPlayer(_ message: String) {
+        guard let quoted = try? JSONSerialization.data(withJSONObject: message, options: .fragmentsAllowed),
+              let argument = String(data: quoted, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.postMessage(\(argument), '*')")
+    }
+
+    func updateInput() {
+        if suspended { closeCompanions() }
+        gamePad?.active = inputActive && !suspended
+    }
+
+    private func closeCompanions() {
         openingPhones = false
         phones?.close()
         phones = nil
     }
 
     private func updateGamePad() {
-        if window != nil && !gameUrl.isEmpty {
-            if gamePad == nil { gamePad = GamePadInput { [weak self] in self?.controller($0) } }
+        if window != nil && !interactiveUrl.isEmpty {
+            if gamePad == nil {
+                gamePad = StandardInputForwarder(emit: { [weak self] in self?.controller($0) }, menu: { [weak self] in
+                    if let self, !self.suspended { self.onMenuRequest([:]) }
+                })
+            }
+            updateInput()
         } else {
             gamePad?.close()
             gamePad = nil
@@ -248,7 +281,7 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func updateIdleTimer() {
-        playbackHost.keepAwake(window != nil && !gameUrl.isEmpty)
+        playbackHost.keepAwake(window != nil && !interactiveUrl.isEmpty)
     }
 
     private func fail(_ reason: String) {
@@ -263,8 +296,8 @@ final class VelaEmbedView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         guard let target = action.targetFrame else { return .cancel } // a new window
         let url = action.request.url
         let blank = url?.scheme?.lowercased() == "about"
-        if !gameUrl.isEmpty {
-            guard target.isMainFrame, awaitingHostPage, url?.absoluteString == gameUrl else { return .cancel }
+        if !interactiveUrl.isEmpty {
+            guard target.isMainFrame, awaitingHostPage, url?.absoluteString == interactiveUrl else { return .cancel }
             awaitingHostPage = false
             return .allow
         }

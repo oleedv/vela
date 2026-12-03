@@ -2,20 +2,19 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { createServer } = require('node:http');
 const { networkInterfaces } = require('node:os');
-const { readFile } = require('node:fs/promises');
-const { join } = require('node:path');
 
 const axes = ['lx', 'ly', 'rx', 'ry'];
-const pathPattern = /^\/pad\/([a-zA-Z0-9_-]{24})(?:\/(index\.html|pad\.js|pad\.css|socket)?)?$/;
-const assets = { 'index.html': 'text/html', 'pad.js': 'text/javascript', 'pad.css': 'text/css' };
+const pathPattern = /^\/companion\/([a-zA-Z0-9_-]{24})(?:\/([a-zA-Z0-9][A-Za-z0-9_.-]{0,70})?)?$/;
+const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', json: 'application/json' };
+const filename = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(css|js|mjs|svg|json)$/;
 const privateIPv4 = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)/;
 
-function inputOf(value, slot, hints, last) {
+function inputOf(value, slot, last) {
   if (!value || !Number.isSafeInteger(value.seq) || value.seq <= last) return undefined;
-  if (value.type === 'button' && hints.buttons.includes(value.button) && typeof value.down === 'boolean') {
+  if (value.type === 'button' && typeof value.button === 'string' && value.button.length > 0 && value.button.length <= 64 && typeof value.down === 'boolean') {
     return { type: 'button', seq: value.seq, slot, button: value.button, down: value.down };
   }
-  if (value.type === 'axis' && hints.analog && axes.includes(value.axis) && Number.isFinite(value.value) && Math.abs(value.value) <= 1) {
+  if (value.type === 'axis' && axes.includes(value.axis) && Number.isFinite(value.value) && Math.abs(value.value) <= 1) {
     return { type: 'axis', seq: value.seq, slot, axis: value.axis, value: value.value };
   }
 }
@@ -67,17 +66,20 @@ function readSocket(socket, initial, receive) {
   if (initial.length) data(initial);
 }
 
-async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
-  if (!rawHints || !Number.isInteger(rawHints.players) || rawHints.players < 2 || rawHints.players > 4 ||
-      !Array.isArray(rawHints.buttons) || rawHints.buttons.length > 40 ||
-      rawHints.buttons.some(name => typeof name !== 'string' || !name || name.length > 40)) return null;
-  const hints = { players: rawHints.players, buttons: rawHints.buttons, analog: rawHints.analog === true, touchscreen: false };
+async function createCompanionControllers(options, emit, lanAddress) {
+  if (!options || !Number.isInteger(options.firstSlot) || options.firstSlot < 2 ||
+      !Number.isInteger(options.lastSlot) || options.lastSlot < options.firstSlot || options.lastSlot > 16 ||
+      !options.assets || typeof options.assets['index.html'] !== 'string') return null;
+  const items = Object.entries(options.assets);
+  if (items.length > 17 || items.some(([name, text]) => (name !== 'index.html' && !filename.test(name)) ||
+      typeof text !== 'string' || Buffer.byteLength(text) > 96 * 1024) ||
+      items.reduce((total, [, text]) => total + Buffer.byteLength(text), 0) > 384 * 1024) return null;
+  const bundle = Object.fromEntries(items.map(([name, text]) => [name, Buffer.from(text)]));
   const address = lanAddress ?? Object.entries(networkInterfaces())
     .filter(([name]) => !/^(?:lo|tun|tap|tailscale|wg|docker|br-|veth|utun)/i.test(name))
     .flatMap(([, entries]) => entries ?? [])
     .find(entry => !entry.internal && entry.family === 'IPv4' && privateIPv4.test(entry.address))?.address;
   if (!address) return null;
-  const bundle = Object.fromEntries(await Promise.all(Object.keys(assets).map(async name => [name, await readFile(join(assetDir, name))])));
   const slots = new Map();
   const sockets = new Set();
   let authority = '';
@@ -94,13 +96,13 @@ async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
   const server = createServer({ requestTimeout: 4000, headersTimeout: 4000, maxHeaderSize: 8192 }, (req, res) => {
     const found = pairing(req);
     if (!found || !Object.hasOwn(bundle, found.resource)) { res.writeHead(404).end(); return; }
-    if (!req.url.startsWith(`/pad/${found.pair.token}/`)) {
-      res.writeHead(307, { Location: `/pad/${found.pair.token}/`, 'Cache-Control': 'no-store' }).end();
+    if (!req.url.startsWith(`/companion/${found.pair.token}/`)) {
+      res.writeHead(307, { Location: `/companion/${found.pair.token}/`, 'Cache-Control': 'no-store' }).end();
       return;
     }
     const body = bundle[found.resource];
     res.writeHead(200, {
-      'Content-Type': assets[found.resource],
+      'Content-Type': mime[found.resource.split('.').at(-1)],
       'Content-Length': body.length,
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
@@ -128,7 +130,7 @@ async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
     socket.setNoDelay(true);
     const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    socket.write(frame(1, Buffer.from(JSON.stringify({ type: 'joined', slot, controller: hints }))));
+    socket.write(frame(1, Buffer.from(JSON.stringify({ type: 'joined', slot, configuration: options.configuration }))));
     emit({ type: 'joined', slot });
     socket.on('close', () => {
       if (slots.get(slot) !== pair) return;
@@ -144,7 +146,7 @@ async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
       if (++count > 300) { socket.destroy(); return; }
       let message;
       try { message = JSON.parse(bytes.toString('utf8')); } catch { return; }
-      const mapped = inputOf(message, slot, hints, last);
+      const mapped = inputOf(message, slot, last);
       if (!mapped) return;
       last = mapped.seq;
       emit(mapped);
@@ -169,11 +171,11 @@ async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
 
   return {
     reserve(slot) {
-      if (!Number.isInteger(slot) || slot < 2 || slot > hints.players || !server.listening) return null;
+      if (!Number.isInteger(slot) || slot < options.firstSlot || slot > options.lastSlot || !server.listening) return null;
       revoke(slot);
       const token = randomBytes(18).toString('base64url');
       slots.set(slot, { token, expires: Date.now() + 120_000 });
-      return `${origin}/pad/${token}/`;
+      return `${origin}/companion/${token}/`;
     },
     revoke,
     close() {
@@ -184,4 +186,4 @@ async function createGamePhones(assetDir, rawHints, emit, lanAddress) {
   };
 }
 
-module.exports = { createGamePhones };
+module.exports = { createCompanionControllers };

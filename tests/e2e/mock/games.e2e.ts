@@ -5,6 +5,7 @@ import { signInMockViewer } from './sign-in';
 
 describe('Games', () => {
   test('launches a homebrew cartridge and restores the viewer’s saved state', async ({ app, browser, screen }) => {
+    test.skip(!process.env.VELA_MOCK_GAMES_PLUGIN, 'Requires the verified Ether Games plugin package');
     await app.open('/vela/');
     const origin = new URL(await browser.url()).origin;
     const admin = new URL('/__admin/games', origin);
@@ -27,11 +28,13 @@ describe('Games', () => {
       await cartridge.tap();
       await expect(screen.getByText('Players: 2')).toBeVisible();
       const play = screen.getByTestId('detail-play');
-      await expect(play).toHaveAttribute('href', '/vela/play/game/mock-blue-screen');
+      await expect(play).toHaveAttribute('href', '/vela/play/app/mock-blue-screen');
       await play.tap();
-      const menu = screen.getByRole('button', 'Game menu');
-      const frame = page.getByTestId('game-display-frame');
-      const start = frame.contentFrame().getByText('Start Game', { exact: true });
+      const menu = screen.getByRole('button', 'App menu');
+      const frame = page.getByTestId('interactive-display-frame');
+      const start = frame.contentFrame().getByRole('button', { name: 'Start Game', exact: true });
+      await start.waitFor({ timeout: 90_000 });
+      await page.getByTestId('interactive-status').waitFor({ state: 'hidden' });
       await start.click({ timeout: 90_000 });
       await expect(menu).toBeVisible({ timeout: 30_000 });
       expect(await frame.getAttribute('sandbox')).toBe('allow-scripts');
@@ -43,16 +46,18 @@ describe('Games', () => {
       expect(actual.height).toBeGreaterThan(0);
       await menu.tap();
       await screen.getByRole('button', 'Save state').tap();
-      await expect(screen.getByTestId('game-status')).toHaveText('State saved.');
+      await expect(screen.getByTestId('interactive-status')).toHaveText('State saved.');
       const firstPlayer = new URL((await frame.getAttribute('src'))!);
       const stateUrl = new URL('../states/1', firstPlayer).href;
       const state = await page.request.get(stateUrl);
       expect(state.status()).toBe(200);
       const bytes = await state.body();
       expect(bytes.length).toBeGreaterThan(1024);
-      await screen.getByRole('button', 'Quit game').tap();
+      await screen.getByRole('button', 'Quit app').tap();
       await expect(play).toBeVisible();
       await play.tap();
+      await start.waitFor({ timeout: 30_000 });
+      await page.getByTestId('interactive-status').waitFor({ state: 'hidden' });
       await start.click({ timeout: 30_000 });
       await expect(menu).toBeVisible({ timeout: 30_000 });
       const nextPlayer = new URL((await frame.getAttribute('src'))!);
@@ -61,8 +66,8 @@ describe('Games', () => {
       expect(Buffer.compare(await nextState.body(), bytes)).toBe(0);
       await menu.tap();
       await screen.getByRole('button', 'Load state').tap();
-      await expect(screen.getByTestId('game-status')).toHaveText('State loaded.');
-      await screen.getByRole('button', 'Quit game').tap();
+      await expect(screen.getByTestId('interactive-status')).toHaveText('State loaded.');
+      await screen.getByRole('button', 'Quit app').tap();
       await expect(play).toBeVisible();
     } finally {
       await reset();

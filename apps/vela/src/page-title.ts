@@ -16,7 +16,7 @@ function pagePart(pathname: string, query: URLSearchParams, state: Titles): stri
     case 'read':
     case 'disc':
     case 'watch': return state.titles[id]?.value?.title[0]?.name ?? '';
-    case 'play': return id === 'game' ? state.titles[playedId]?.value?.title[0]?.name ?? '' : msg('page.notFound');
+    case 'play': return id === 'app' ? state.titles[playedId]?.value?.title[0]?.name ?? '' : msg('page.notFound');
     case 'collection': return state.collections[id]?.value?.name ?? '';
     case 'row': return state.rows[id]?.value?.name ?? '';
     case 'person': return query.get('name') ?? '';

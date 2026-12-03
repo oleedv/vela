@@ -6,7 +6,7 @@ import { mediaClass } from '../media';
 import { libraryBrowseFacets, libraryCardArtwork } from '../library-presentation';
 import { pluginLevelsOf, type PluginLevels } from '../plugin-levels';
 import { EtherAdapter } from '../adapter/ether';
-import { gamePlayable } from '../game-launch';
+import { clientLaunchEligible } from '../client-launch';
 import { VelaError } from '../adapter/errors';
 import { hasTitleManagement } from '../adapter/capabilities';
 import { trailerEmbedAllowed } from '../trailer-embed';
@@ -84,13 +84,13 @@ interface HeldPart<T = unknown> {
 const collectionRowsKey = (id: string, row: string) => `rows\u0000${JSON.stringify(['collection', id, row])}`;
 
 export class Catalogue {
-  async launchGame(id: string, parentOrigin?: string, signal?: AbortSignal): Promise<V.GameLaunch> {
+  async launchClientApp(id: string, parentOrigin?: string, signal?: AbortSignal): Promise<V.ClientLaunch> {
     const epoch = this.session.epoch;
     const { adapter } = await this.session.ready();
-    if (!this.platformPlaysGames || !(adapter instanceof EtherAdapter)) throw new Error('Game playback is unavailable');
-    this.session.check(epoch, 'game launch');
-    const launch = await adapter.launchGame(id, parentOrigin, signal);
-    this.session.check(epoch, 'game launch');
+    if (!this.platformLaunchesApps || !(adapter instanceof EtherAdapter)) throw new Error('Interactive apps are unavailable');
+    this.session.check(epoch, 'client launch');
+    const launch = await adapter.launchClientApp(id, parentOrigin, signal);
+    this.session.check(epoch, 'client launch');
     return launch;
   }
 
@@ -327,7 +327,7 @@ export class Catalogue {
     private readonly refreshHome: () => void = () => {},
     /** This device plays YouTube trailers in the privacy-enhanced embed (VelaPlatform.trailerEmbed). */
     private readonly platformEmbedsTrailers = false,
-    private readonly platformPlaysGames = false,
+    private readonly platformLaunchesApps = false,
   ) {
     session.onReset(() => {
       for (const controller of this.viewControllers) controller.abort();
@@ -407,9 +407,9 @@ export class Catalogue {
     );
     if (answer.title.disc && answer.title.disc.menus !== 'none' &&
       hasDiscMenus(connection.adapter, features.discMenus)) model.canOpenDiscMenu = true;
-    if (answer.title.media?.role === 'game') {
-      model.canPlay = gamePlayable(answer.title.media.role, this.platformPlaysGames && connection.adapter instanceof EtherAdapter);
-      if (model.canPlay) model.playTarget = `${id}|game`;
+    if (answer.title.clientLaunch !== undefined) {
+      model.canPlay = clientLaunchEligible(answer.title.clientLaunch, this.platformLaunchesApps && connection.adapter instanceof EtherAdapter);
+      if (model.canPlay) model.playTarget = `${id}|app`;
     }
     if (connection.adapter instanceof EtherAdapter && answer.title.libraryId && answer.title.level) {
       try {
