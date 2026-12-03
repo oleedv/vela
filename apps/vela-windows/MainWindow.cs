@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -100,10 +101,15 @@ internal sealed class MainWindow : Form
             };
             browser.CoreWebView2.WebMessageReceived += Receive;
             browser.CoreWebView2.AddWebResourceRequestedFilter(AppOrigin + "/*", CoreWebView2WebResourceContext.All);
+            foreach (var scheme in new[] { "http", "https" })
+                browser.CoreWebView2.AddWebResourceRequestedFilter(
+                    scheme + "://*/vela/v0/titles/*/launch", CoreWebView2WebResourceContext.XmlHttpRequest,
+                    CoreWebView2WebResourceRequestSourceKinds.Document);
             // Offline downloads live beside the WebView profile (%LOCALAPPDATA%\Vela\vela-downloads, or VELA_DATA_DIR's).
             downloads = new Downloads(Path.Combine(dataPath, "vela-downloads"), PostDownloadEvent, PickSaveTarget);
             browser.CoreWebView2.WebResourceRequested += (_, e) =>
             {
+                SetClientLaunchOrigin(e.Request);
                 if (downloads?.TryServe(environment, e) != true) BundledUi.Serve(environment, e);
             };
             browser.CoreWebView2.ContainsFullScreenElementChanged += (_, _) =>
@@ -130,6 +136,21 @@ internal sealed class MainWindow : Form
         {
             ShowError($"Could not start Vela ({error.GetType().Name}). Check that WebView2 is installed.");
         }
+    }
+
+    // WebView2 omits Origin with web security disabled. Only authenticated launch fetches
+    // with a browser-generated referrer from the bundled UI may use its exact origin.
+    private static void SetClientLaunchOrigin(CoreWebView2WebResourceRequest request)
+    {
+        var headers = request.Headers;
+        if (request.Method != "POST" || headers.Contains("Origin") ||
+            !headers.Contains("Authorization") || headers.GetHeader("Authorization").Length == 0 ||
+            !headers.Contains("Referer") ||
+            headers.GetHeader("Referer") != AppOrigin + "/" ||
+            !Uri.TryCreate(request.Uri, UriKind.Absolute, out var address) ||
+            (address.Scheme != "http" && address.Scheme != "https") || address.Query.Length != 0 ||
+            !Regex.IsMatch(address.AbsolutePath, @"^/vela/v0/titles/[^/]+/launch$")) return;
+        headers.SetHeader("Origin", AppOrigin);
     }
 
     // A dark title bar in Vela's page colour (Windows 10 20H1 and later; caption colours on Windows 11).
