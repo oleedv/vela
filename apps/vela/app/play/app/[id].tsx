@@ -46,15 +46,23 @@ function InteractiveAppSurface({ id }: { id: string }) {
   const { slots, clear: clearCompanion, reset: resetCompanions, message: companionMessage } = useCompanions();
   const [parameters, setParameters] = useState<Record<string, number>>({});
   const [companionBundle, setCompanionBundle] = useState<string>();
-  const [loadingCompanion, setLoadingCompanion] = useState(false);
+  const [companionLoad, setCompanionLoad] = useState<'loading' | 'failed'>();
   useEffect(() => {
     if (!pairing || !launch?.companion || !canListenForCompanions()) return;
     const request = new AbortController();
-    setLoadingCompanion(true);
-    void readCompanionBundle(current.current?.companion ?? launch.companion, request.signal).then(bundle => { if (!request.signal.aborted) setCompanionBundle(bundle); }, () => {
-      if (!request.signal.aborted) setCompanionBundle(undefined);
-    }).finally(() => { if (!request.signal.aborted) setLoadingCompanion(false); });
-    return () => { request.abort(); setLoadingCompanion(false); };
+    setCompanionLoad('loading');
+    void readCompanionBundle(current.current?.companion ?? launch.companion, request.signal).then(bundle => {
+      if (!request.signal.aborted) {
+        setCompanionBundle(bundle);
+        setCompanionLoad(undefined);
+      }
+    }, () => {
+      if (!request.signal.aborted) {
+        setCompanionBundle(undefined);
+        setCompanionLoad('failed');
+      }
+    });
+    return () => { request.abort(); setCompanionLoad(undefined); };
   }, [launch, pairing]);
   const sequence = useRef(0);
   const pending = useRef<Pending | undefined>(undefined);
@@ -306,7 +314,7 @@ function InteractiveAppSurface({ id }: { id: string }) {
         status: `Companion ${slot}: ${controller?.joined ? 'Connected' : controller?.url ? 'Waiting' : 'Free'}`,
         action: {
           label: active ? `Remove companion ${slot}` : `Pair companion ${slot}`,
-          disabled: busy || loadingCompanion,
+          disabled: busy || (!active && !!companionLoad),
           onPress: () => send(active ? 'revokeController' : 'reserveController', { slot }),
         },
       };
@@ -326,7 +334,8 @@ function InteractiveAppSurface({ id }: { id: string }) {
       {skin && <InteractiveAppControls host={skin} open={ready && menu}
         trigger={ready ? { label: 'App menu', onPress: toggleMenu } : { label: 'Back', onPress: () => finish(back) }}
         retry={failed && canLaunchPluginApp() ? { label: 'Retry', onPress: retry } : undefined}
-        status={ready && menu ? message : !ready && !awaitingStart ? message || 'Opening app…' : undefined}
+        status={ready && menu ? message || (pairing && companionLoad === 'failed' ? 'The companion page could not be loaded.' : '')
+          : !ready && !awaitingStart ? message || 'Opening app…' : undefined}
         actions={menuActions} companions={companions}
         quit={ready && menu ? { label: 'Quit app', disabled: busy, onPress: () => finish(back) } : undefined} />}
     </View>

@@ -55,6 +55,16 @@ function pairingUrl(raw: unknown, transport: string | undefined, playerUrl: stri
   } catch { /* ignore an invalid pairing address */ }
 }
 
+// Native JS engines do not all provide TextEncoder. Count UTF-8 bytes without a buffer.
+function utf8Size(text: string): number {
+  let size = 0;
+  for (const character of text) {
+    const point = character.codePointAt(0)!;
+    size += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+  }
+  return size;
+}
+
 /** Read the plugin's exact scoped bundle without account credentials. */
 export async function readCompanionBundle(companion: NonNullable<ClientLaunch['companion']>, signal: AbortSignal): Promise<string> {
   const files = await Promise.all(['index.html', ...companion.assets].map(async (name) => {
@@ -62,11 +72,11 @@ export async function readCompanionBundle(companion: NonNullable<ClientLaunch['c
     const response = await fetch(url, { signal, credentials: 'omit', redirect: 'error' });
     if (!response.ok || Number(response.headers.get('Content-Length')) > 96 * 1024) throw new Error('Companion page unavailable');
     const contents = await response.text();
-    if (new TextEncoder().encode(contents).length > 96 * 1024) throw new Error('Companion file is too large');
+    if (utf8Size(contents) > 96 * 1024) throw new Error('Companion file is too large');
     return [name, contents] as const;
   }));
   const bundle = JSON.stringify({ firstSlot: companion.firstSlot, lastSlot: companion.lastSlot,
     configuration: companion.configuration, assets: Object.fromEntries(files) });
-  if (new TextEncoder().encode(bundle).length > 384 * 1024) throw new Error('Companion page is too large');
+  if (utf8Size(bundle) > 384 * 1024) throw new Error('Companion page is too large');
   return bundle;
 }
